@@ -1,6 +1,6 @@
 # Wardline — Civic Issue Tracker with Duplicate Detection
 
-**Live site:** https://civic-tracker.fly.dev/  
+**Live site:** https://civic-tracker.fly.dev/ 
 **Try demo tools:** https://civic-tracker.fly.dev/report?demo=1
 
 ![Wardline merge and split animation](public/merge-demo.gif)
