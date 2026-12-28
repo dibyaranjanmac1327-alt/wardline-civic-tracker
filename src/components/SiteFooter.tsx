@@ -8,28 +8,24 @@ export function SiteFooter() {
           <BrandMark className="h-10 w-10 shrink-0" />
           <p className="max-w-sm">
             <span className="font-display text-lg text-ink">Wardline.</span>{' '}
-            Public civic issue reporting with explainable duplicate detection,
-            SLA tracking, and reversible merge/split moderation.
+            Public civic issue reporting with server-side duplicate checks,
+            department deadlines, and staff moderation.
           </p>
         </div>
         <dl className="space-y-1 font-mono text-xs">
           <div>
-            <dt className="inline text-ink-3">Engine </dt>
-            <dd className="inline text-ink">Geo-bucket + text similarity</dd>
+            <dt className="inline text-ink-3">Storage </dt>
+            <dd className="inline text-ink">Shared server database</dd>
           </div>
           <div>
-            <dt className="inline text-ink-3">Safety </dt>
-            <dd className="inline">Immutable reports · full audit trail</dd>
-          </div>
-          <div>
-            <dt className="inline text-ink-3">Workflow </dt>
-            <dd className="inline">Auto-route · SLA clock · Merge/split</dd>
+            <dt className="inline text-ink-3">Access </dt>
+            <dd className="inline">Staff login required for personal details</dd>
           </div>
         </dl>
         <p className="text-xs leading-relaxed">
-          Prototype uses illustrative ward data stored locally in your browser.
-          Every merge, split and status change is recorded chronologically so no
-          resident report is ever silently discarded.
+          Reports are saved on the server so residents and municipal staff see
+          the same live queue across devices. Resident names and contact info
+          stay hidden from public pages.
         </p>
       </div>
     </footer>

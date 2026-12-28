@@ -136,8 +136,30 @@ describe('routing & SLA calculations', () => {
           slaDueAt: computeSlaDueAt(openedAt, 10),
         },
         now,
-      ).state,
-    ).toBe('overdue')
+      ).label,
+    ).toBe('2h overdue')
+
+    expect(
+      getSlaSnapshot(
+        {
+          status: 'open',
+          openedAt,
+          slaDueAt: computeSlaDueAt(openedAt, 17),
+        },
+        now,
+      ).shortLabel,
+    ).toBe('5h left')
+
+    expect(
+      getSlaSnapshot(
+        {
+          status: 'open',
+          openedAt,
+          slaDueAt: computeSlaDueAt(openedAt, 9.5),
+        },
+        now,
+      ).shortLabel,
+    ).toBe('2h 30m overdue')
 
     expect(
       getSlaSnapshot(
@@ -154,6 +176,16 @@ describe('routing & SLA calculations', () => {
 })
 
 describe('seed data, merge, split & dismissal invariants', () => {
+  it('does not flag different-landmark low-text-overlap issues like ISS-101 and ISS-102 as duplicates', () => {
+    const state = createSeedState()
+    const pairs = findDuplicatePairs(state.issues, state.reports, new Set())
+    expect(pairs.some((p) => p.key === pairKey('ISS-101', 'ISS-102'))).toBe(false)
+    // True duplicates sharing landmarks & descriptions should still match
+    const top = pairs[0]
+    expect(top).toBeTruthy()
+    expect(top.score.text).toBeGreaterThanOrEqual(0.25)
+  })
+
   it('surfaces duplicate pairs from seed state and respects dismissals', () => {
     const state = createSeedState()
     const pairs = findDuplicatePairs(state.issues, state.reports, new Set())

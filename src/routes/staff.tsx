@@ -5,6 +5,7 @@ import {
   GitMerge,
   History,
   LocateFixed,
+  LogOut,
   MapPin,
   RotateCcw,
   Search,
@@ -23,6 +24,7 @@ import {
   StatusBadge,
 } from '../components/CivicBadges'
 import { PlaceSearchBox } from '../components/PlaceSearchBox'
+import { StaffLogin } from '../components/StaffLogin'
 import { Toast, useToast } from '../components/Toast'
 import { WardMap } from '../components/WardMap'
 import { distanceMeters, formatDistance } from '../lib/duplicates'
@@ -82,6 +84,8 @@ function StaffPage() {
     state,
     duplicatePairs,
     reportsById,
+    auth,
+    logout,
     mergeIssues,
     splitReport,
     updateIssue,
@@ -187,8 +191,12 @@ function StaffPage() {
     )
   }, [duplicatePairs, selectedIssue])
 
-  const handleMerge = (targetId: string, sourceId: string, reason?: string) => {
-    mergeIssues(targetId, sourceId, reason)
+  const handleMerge = async (
+    targetId: string,
+    sourceId: string,
+    reason?: string,
+  ) => {
+    await mergeIssues(targetId, sourceId, reason)
     setSelectedId(targetId)
     setManualMergeId('')
     show(
@@ -196,8 +204,8 @@ function StaffPage() {
     )
   }
 
-  const handleSplit = (issueId: string, reportId: string) => {
-    const createdId = splitReport(issueId, reportId)
+  const handleSplit = async (issueId: string, reportId: string) => {
+    const createdId = await splitReport(issueId, reportId)
     if (createdId) {
       setSelectedId(createdId)
       show(
@@ -206,11 +214,23 @@ function StaffPage() {
     }
   }
 
-  const handleAddNote = () => {
+  const handleAddNote = async () => {
     if (!selectedIssue || !noteText.trim()) return
-    updateIssue(selectedIssue.id, {}, noteText.trim())
+    await updateIssue(selectedIssue.id, {}, noteText.trim())
     setNoteText('')
     show(`Added audit note to ${selectedIssue.id}.`)
+  }
+
+  if (!auth.checked) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-20 text-center text-sm text-ink-2">
+        Checking staff session…
+      </div>
+    )
+  }
+
+  if (!auth.authenticated) {
+    return <StaffLogin />
   }
 
   return (
@@ -229,17 +249,31 @@ function StaffPage() {
             history.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            resetDemo()
-            show('Reset demo data to initial hackathon state.')
-          }}
-          className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-4 py-2 text-xs font-semibold text-ink-2 transition-colors hover:border-brand hover:text-brand"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          Reset demo data
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full border border-line bg-card px-3 py-1.5 font-mono text-[11px] text-ink-2">
+            Signed in: <strong className="text-ink">{auth.user?.username}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              void resetDemo().then(() =>
+                show('Reset shared server data to initial state.'),
+              )
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-4 py-2 text-xs font-semibold text-ink-2 transition-colors hover:border-brand hover:text-brand"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset data
+          </button>
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-4 py-2 text-xs font-semibold text-ink-2 transition-colors hover:border-red-500 hover:text-red-600"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Sign out
+          </button>
+        </div>
       </div>
 
       {/* KPI Strip */}
@@ -273,7 +307,7 @@ function StaffPage() {
             { id: 'issues', label: `Issues (${state.issues.length})` },
             {
               id: 'moderation',
-              label: `Moderation queue (${duplicatePairs.length})`,
+              label: `Moderation queue (${duplicatePairs.length} awaiting review)`,
             },
             { id: 'map', label: 'Ward map & SLA' },
           ] as const

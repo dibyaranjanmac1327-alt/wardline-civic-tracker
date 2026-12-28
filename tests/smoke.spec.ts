@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test('landing, report, staff desk and SLA rules render cleanly', async ({
+test('landing, report, staff login gate, and rules render cleanly', async ({
   page,
 }) => {
   const errors: string[] = []
@@ -11,15 +11,15 @@ test('landing, report, staff desk and SLA rules render cleanly', async ({
   )
   await page.goto('/report')
   await expect(
-    page.getByRole('heading', { name: 'Report a local civic issue' }),
+    page.getByRole('heading', { name: 'Report a local problem' }),
   ).toBeVisible()
   await page.goto('/staff')
   await expect(
-    page.getByRole('heading', { name: 'Issues, SLA & Moderation' }),
+    page.getByRole('heading', { name: 'Staff sign-in required' }),
   ).toBeVisible()
   await page.goto('/rules')
   await expect(
-    page.getByRole('heading', { name: 'Configurable department & SLA rules' }),
+    page.getByRole('heading', { name: 'How matching & SLA rules work' }),
   ).toBeVisible()
   expect(errors).toEqual([])
 })

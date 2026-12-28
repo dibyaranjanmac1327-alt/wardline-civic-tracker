@@ -3,7 +3,7 @@ import {
   Camera,
   CheckCircle2,
   ExternalLink,
-  GitMerge,
+  Languages,
   Loader2,
   LocateFixed,
   MapPin,
@@ -13,18 +13,17 @@ import {
   Sparkles,
   Upload,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   CATEGORY_ICONS,
   CategoryBadge,
-  SimilarityMeter,
   SlaChip,
   StatusBadge,
 } from '../components/CivicBadges'
 import { PlaceSearchBox } from '../components/PlaceSearchBox'
 import { Toast, useToast } from '../components/Toast'
-import { WardMap, nearestWard } from '../components/WardMap'
-import { findDuplicateCandidatesForDraft, toBucket } from '../lib/duplicates'
+import { WardMap } from '../components/WardMap'
+import { formatDistance } from '../lib/duplicates'
 import {
   formatAccuracy,
   formatCoords,
@@ -38,15 +37,23 @@ import {
   type GeoStatus,
   type LiveFix,
 } from '../lib/geolocation'
+import { LANG_LABELS, REPORT_I18N, type Lang } from '../lib/i18n'
 import { SAMPLE_PHOTOS, defaultPhotoFor, readFileAsDataUrl } from '../lib/photos'
-import { CATEGORY_LABELS, formatShortTime, resolveRule } from '../lib/routing'
+import { formatShortTime } from '../lib/routing'
 import { QUICK_LOCATIONS, WARDS } from '../lib/seed'
-import { useCivicStore } from '../lib/store'
+import {
+  useCivicStore,
+  type LookupResult,
+  type PublicDuplicateMatch,
+} from '../lib/store'
 import type { GeoPoint, IssueCategory } from '../lib/types'
 
 export const Route = createFileRoute('/report')({
-  validateSearch: (s: Record<string, unknown>): { code?: string } => ({
+  validateSearch: (
+    s: Record<string, unknown>,
+  ): { code?: string; demo?: string } => ({
     code: typeof s.code === 'string' ? s.code : undefined,
+    demo: typeof s.demo === 'string' ? s.demo : undefined,
   }),
   component: ReportPage,
 })
@@ -62,9 +69,14 @@ const CATEGORIES: IssueCategory[] = [
 ]
 
 function ReportPage() {
-  const { code: initialCode } = Route.useSearch()
-  const { state, submitReport } = useCivicStore()
+  const { code: initialCode, demo } = Route.useSearch()
+  const isDemoMode = demo === '1'
+  const { publicSummary, checkDuplicates, submitReport, lookupReport } =
+    useCivicStore()
   const { toast, show } = useToast()
+
+  const [lang, setLang] = useState<Lang>('en')
+  const t = REPORT_I18N[lang]
 
   const [category, setCategory] = useState<IssueCategory>('pothole')
   const [title, setTitle] = useState('')
@@ -77,26 +89,36 @@ function ReportPage() {
   >('preset')
   const [liveFix, setLiveFix] = useState<LiveFix | null>(null)
   const [geoStatus, setGeoStatus] = useState<GeoStatus>('idle')
-  const [geoMessage, setGeoMessage] = useState<string>('')
+  const [geoMessage, setGeoMessage] = useState('')
   const [isGeocoding, setIsGeocoding] = useState(false)
   const [mapFocus, setMapFocus] = useState<GeoPoint | null>(null)
   const watchIdRef = useRef<number | null>(null)
   const geocodeAbortRef = useRef<AbortController | null>(null)
 
-  const [address, setAddress] = useState(QUICK_LOCATIONS[0].address)
+  const [address, setAddress] = useState(
+    isDemoMode ? QUICK_LOCATIONS[0].address : '',
+  )
   const [ward, setWard] = useState(QUICK_LOCATIONS[0].ward)
-  const [photoUrl, setPhotoUrl] = useState(defaultPhotoFor('pothole', 0))
+  const [photoUrl, setPhotoUrl] = useState(
+    isDemoMode ? defaultPhotoFor('pothole', 0) : '',
+  )
   const [photoVariant, setPhotoVariant] = useState(0)
   const [reporterName, setReporterName] = useState('')
   const [reporterContact, setReporterContact] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [candidates, setCandidates] = useState<PublicDuplicateMatch[]>([])
   const [receipt, setReceipt] = useState<{
     reportId: string
     issueId: string
     attached: boolean
+    department: string
+    slaHours: number
   } | null>(null)
-  const [lookupCode, setLookupCode] = useState(initialCode ?? '')
 
-  // Clean up live GPS watch and any in-flight reverse-geocode on unmount
+  const [lookupCode, setLookupCode] = useState(initialCode ?? '')
+  const [tracked, setTracked] = useState<LookupResult | null>(null)
+  const [lookupDone, setLookupDone] = useState(false)
+
   useEffect(() => {
     return () => {
       if (watchIdRef.current != null && isGeolocationSupported()) {
@@ -105,6 +127,40 @@ function ReportPage() {
       geocodeAbortRef.current?.abort()
     }
   }, [])
+
+  // Server-side duplicate check (debounced)
+  useEffect(() => {
+    if (!title.trim() && !address.trim()) {
+      setCandidates([])
+      return
+    }
+    const timer = setTimeout(() => {
+      void checkDuplicates({
+        title: title.trim() || t.categories[category],
+        description,
+        category,
+        location,
+      }).then(setCandidates)
+    }, 350)
+    return () => clearTimeout(timer)
+  }, [title, description, category, location, address, checkDuplicates, t.categories])
+
+  // Public report status lookup
+  useEffect(() => {
+    const q = lookupCode.trim()
+    if (!q) {
+      setTracked(null)
+      setLookupDone(false)
+      return
+    }
+    const timer = setTimeout(() => {
+      void lookupReport(q).then((res) => {
+        setTracked(res)
+        setLookupDone(true)
+      })
+    }, 280)
+    return () => clearTimeout(timer)
+  }, [lookupCode, lookupReport])
 
   const applyGpsFix = async (fix: LiveFix, reCenter: boolean) => {
     setLiveFix(fix)
@@ -128,7 +184,7 @@ function ReportPage() {
   const handleUseLiveLocation = async () => {
     if (!isGeolocationSupported()) {
       setGeoStatus('unavailable')
-      setGeoMessage('Your browser does not support live GPS geolocation.')
+      setGeoMessage('Your browser does not support live GPS location.')
       return
     }
     setGeoStatus('locating')
@@ -137,9 +193,7 @@ function ReportPage() {
       const fix = await requestCurrentLocation()
       setGeoStatus('ready')
       await applyGpsFix(fix, true)
-      show(
-        `Live GPS locked (${formatAccuracy(fix.accuracyM)}). Street address updated.`,
-      )
+      show('Location updated.')
     } catch (err) {
       if (err && typeof err === 'object' && 'code' in err) {
         const mapped = mapGeoError(err as GeolocationPositionError)
@@ -162,18 +216,15 @@ function ReportPage() {
       navigator.geolocation.clearWatch(watchIdRef.current)
       watchIdRef.current = null
       setGeoStatus(liveFix ? 'ready' : 'idle')
-      show('Live GPS tracking paused. Pin stays locked at last position.')
       return
     }
-
     setGeoStatus('watching')
     setGeoMessage('')
     let first = true
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
-        const fix = toLiveFix(pos)
         setGeoStatus('watching')
-        void applyGpsFix(fix, first)
+        void applyGpsFix(toLiveFix(pos), first)
         first = false
       },
       (err) => {
@@ -185,45 +236,19 @@ function ReportPage() {
           watchIdRef.current = null
         }
       },
-      {
-        enableHighAccuracy: true,
-        timeout: 15_000,
-        maximumAge: 2_000,
-      },
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 2_000 },
     )
-    show('Live GPS tracking enabled — updates as you move.')
   }
-
-  const bucket = toBucket(location.lat, location.lng)
-  const matchedRule = resolveRule(category, state.rules)
-
-  const candidates = useMemo(() => {
-    const queryTitle = title.trim() || CATEGORY_LABELS[category]
-    return findDuplicateCandidatesForDraft(
-      {
-        title: queryTitle,
-        description,
-        category,
-        location,
-      },
-      state.issues,
-      state.reports,
-      0.38,
-    ).slice(0, 4)
-  }, [title, description, category, location, state.issues, state.reports])
 
   const handleCategoryChange = (next: IssueCategory) => {
     setCategory(next)
-    setPhotoVariant(0)
-    setPhotoUrl(defaultPhotoFor(next, 0))
+    if (isDemoMode) {
+      setPhotoVariant(0)
+      setPhotoUrl(defaultPhotoFor(next, 0))
+    }
   }
 
   const handleQuickLoc = (loc: (typeof QUICK_LOCATIONS)[number]) => {
-    if (watchIdRef.current != null && isGeolocationSupported()) {
-      navigator.geolocation.clearWatch(watchIdRef.current)
-      watchIdRef.current = null
-      setGeoStatus(liveFix ? 'ready' : 'idle')
-    }
     setLocation(loc.location)
     setLocationSource('preset')
     setMapFocus(loc.location)
@@ -237,7 +262,7 @@ function ReportPage() {
     try {
       const url = await readFileAsDataUrl(file)
       setPhotoUrl(url)
-      show(`Attached photo "${file.name}".`)
+      show('Photo attached.')
     } catch {
       show('Could not read the selected image.')
     }
@@ -245,212 +270,223 @@ function ReportPage() {
 
   const handleFillDemoDuplicate = () => {
     setCategory('pothole')
-    setTitle('Large pothole right outside Metro Gate 2')
+    setTitle('Deep pothole near Metro Gate 2 crossing')
     setDescription(
-      'Deep water-filled crater on Janpath Road near the Metro Gate 2 zebra crossing. Dangerous for bikes.',
+      'Water-filled pothole near the Metro Gate 2 zebra crossing on Janpath Road.',
     )
     handleQuickLoc(QUICK_LOCATIONS[0])
     setPhotoUrl(defaultPhotoFor('pothole', 1))
-    show('Pre-filled a sample pothole report near Metro Gate 2 to test live duplicate detection.')
+    show('Demo report filled — check the nearby match prompt.')
   }
 
-  const handleSubmit = (attachToIssueId?: string) => {
+  const handleSubmit = async (attachToIssueId?: string) => {
     if (!title.trim()) {
-      show('Please add a short title describing the problem.')
+      show('Please add a short headline describing the problem.')
       return
     }
-    const res = submitReport(
-      {
-        title,
-        description:
-          description.trim() ||
-          `${CATEGORY_LABELS[category]} reported at ${address}.`,
-        category,
-        photoUrl,
-        photoCaption: `Uploaded for ${address}`,
-        location,
-        locationAccuracyM:
-          locationSource === 'gps' ? liveFix?.accuracyM : undefined,
-        locationSource,
-        address: address.trim() || `Near ${ward}`,
-        ward,
-        reporterName,
-        reporterContact,
-      },
-      attachToIssueId,
-    )
-    setReceipt({
-      reportId: res.report.id,
-      issueId: res.issue.id,
-      attached: Boolean(attachToIssueId),
-    })
-    setLookupCode(res.report.id)
-    setTitle('')
-    setDescription('')
-    show(
-      attachToIssueId
-        ? `Linked ${res.report.id} to ${res.issue.id}. Your report & photo are safely preserved.`
-        : `Filed ${res.report.id} as new issue ${res.issue.id} (${matchedRule.department}, ${matchedRule.slaHours}h SLA).`,
-    )
+    setSubmitting(true)
+    try {
+      const res = await submitReport(
+        {
+          title,
+          description: description.trim() || `${t.categories[category]} reported at ${address}.`,
+          category,
+          photoUrl: photoUrl || defaultPhotoFor(category, 0),
+          location,
+          locationAccuracyM:
+            locationSource === 'gps' ? liveFix?.accuracyM : undefined,
+          locationSource,
+          address: address.trim() || 'Shared location pin',
+          ward,
+          reporterName,
+          reporterContact,
+        },
+        attachToIssueId,
+      )
+      setReceipt(res)
+      setLookupCode(res.reportId)
+      setTitle('')
+      setDescription('')
+      setCandidates([])
+      if (!isDemoMode) setPhotoUrl('')
+      show(
+        attachToIssueId
+          ? `Added ${res.reportId} to ${res.issueId}.`
+          : `Report received: ${res.reportId}.`,
+      )
+    } catch (err) {
+      show(err instanceof Error ? err.message : 'Could not submit report.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
-  // Lookup tracking report
-  const trackedReport = useMemo(() => {
-    const q = lookupCode.trim().toUpperCase()
-    if (!q) return null
-    return state.reports.find((r) => r.id.toUpperCase() === q) ?? null
-  }, [lookupCode, state.reports])
-
-  const trackedIssue = useMemo(() => {
-    if (!trackedReport) return null
-    return (
-      state.issues.find((i) => i.reportIds.includes(trackedReport.id)) ?? null
-    )
-  }, [trackedReport, state.issues])
+  const activeRule = publicSummary?.rules.find((r) => r.category === category)
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
+    <div
+      className="mx-auto max-w-6xl px-4 py-10 sm:px-6"
+      style={{
+        fontFamily:
+          lang === 'or'
+            ? "'Noto Sans Oriya', 'Plus Jakarta Sans', sans-serif"
+            : lang === 'hi'
+              ? "'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif"
+              : undefined,
+      }}
+    >
+      {/* Header + Language switcher */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-6">
         <div>
           <p className="font-mono text-xs font-semibold uppercase tracking-[0.2em] text-brand">
-            Public Resident Portal
+            {t.eyebrow}
           </p>
           <h1 className="mt-2 font-display text-4xl sm:text-5xl">
-            Report a local civic issue
+            {t.heading}
           </h1>
-          <p className="mt-2 max-w-2xl text-ink-2">
-            Add a photo, location and short note. Wardline checks nearby
-            location buckets in real time so you can join an existing report or
-            open a fresh ticket.
-          </p>
+          <p className="mt-2 max-w-xl text-ink-2">{t.subheading}</p>
         </div>
-        <button
-          type="button"
-          onClick={handleFillDemoDuplicate}
-          className="inline-flex items-center gap-2 rounded-full border border-accent/50 bg-accent-tint px-4 py-2 text-xs font-semibold text-ink transition-transform hover:-translate-y-0.5"
-        >
-          <Sparkles className="h-3.5 w-3.5 text-accent" />
-          Try duplicate demo fill
-        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex items-center gap-1 rounded-full border border-line bg-card p-1 text-xs font-semibold"
+            role="group"
+            aria-label="Language"
+          >
+            <Languages className="ml-2 h-3.5 w-3.5 text-brand" />
+            {(['en', 'or', 'hi'] as const).map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => setLang(code)}
+                className={`rounded-full px-3 py-1 transition-colors ${
+                  lang === code
+                    ? 'bg-brand text-white dark:text-[#0e1312]'
+                    : 'text-ink-2 hover:text-ink'
+                }`}
+              >
+                {LANG_LABELS[code]}
+              </button>
+            ))}
+          </div>
+
+          {isDemoMode && (
+            <button
+              type="button"
+              onClick={handleFillDemoDuplicate}
+              className="inline-flex items-center gap-2 rounded-full border border-accent/50 bg-accent-tint px-4 py-2 text-xs font-semibold text-ink"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-accent" />
+              Duplicate demo fill
+            </button>
+          )}
+        </div>
       </div>
 
+      {/* Confirmation receipt */}
       {receipt && (
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-brand/30 bg-brand-tint p-5">
           <div className="flex items-start gap-3">
             <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-brand" />
             <div>
               <p className="font-display text-xl text-ink">
-                {receipt.attached
-                  ? `Thanks! Your report ${receipt.reportId} was linked to ${receipt.issueId}`
-                  : `Report submitted: ${receipt.reportId} → ${receipt.issueId}`}
+                {receipt.attached ? t.receiptLinked : t.receiptNew}:{' '}
+                {receipt.reportId}
               </p>
               <p className="text-sm text-ink-2">
                 {receipt.attached
-                  ? 'Your original photo, description and timestamp remain permanently attached and can be split by staff if needed.'
-                  : `Auto-assigned to ${matchedRule.department} with a ${matchedRule.slaHours}h SLA deadline.`}
+                  ? `${t.receiptNoteLinked} (${receipt.issueId})`
+                  : `${t.receiptNoteNew} ${receipt.department} · ${receipt.slaHours}h target.`}
               </p>
             </div>
           </div>
           <Link
-            to="/staff"
-            search={{ issue: receipt.issueId }}
+            to="/report"
+            search={{ code: receipt.reportId }}
             className="rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white dark:text-[#0e1312]"
           >
-            View {receipt.issueId} in Staff Desk
+            Track {receipt.reportId}
           </Link>
         </div>
       )}
 
       <div className="mt-8 grid gap-8 lg:grid-cols-12">
-        {/* Left: Form */}
+        {/* Main shortened form: Photo → Location → Category → Description */}
         <form
-          className="space-y-6 rounded-2xl border border-line bg-card p-6 lg:col-span-7"
+          className="space-y-7 rounded-2xl border border-line bg-card p-6 lg:col-span-7"
           onSubmit={(e) => {
             e.preventDefault()
-            handleSubmit()
+            void handleSubmit()
           }}
         >
-          <div>
-            <label className="mb-2 block text-sm font-semibold">
-              1. Category
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {CATEGORIES.map((cat) => {
-                const Icon = CATEGORY_ICONS[cat]
-                const active = category === cat
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => handleCategoryChange(cat)}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition-colors ${
-                      active
-                        ? 'border-brand bg-brand text-white dark:text-[#0e1312]'
-                        : 'border-line bg-paper text-ink-2 hover:border-brand hover:text-ink'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                    {CATEGORY_LABELS[cat]}
-                  </button>
-                )
-              })}
-            </div>
-            <p className="mt-2 font-mono text-[11px] text-ink-2">
-              Auto-route rule: <strong className="text-ink">{matchedRule.department}</strong> ·{' '}
-              {matchedRule.slaHours}h SLA · {matchedRule.priority} priority
-            </p>
-          </div>
-
-          <div className="space-y-4">
-            <div>
-              <label
-                htmlFor="issue-title"
-                className="mb-1.5 block text-sm font-semibold"
-              >
-                2. Short headline
-              </label>
-              <input
-                id="issue-title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Deep pothole near Metro Gate 2 crossing"
-                className="w-full rounded-xl border border-line bg-paper px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none"
-                required
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="issue-desc"
-                className="mb-1.5 block text-sm font-semibold"
-              >
-                Description
-              </label>
-              <textarea
-                id="issue-desc"
-                rows={3}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="What makes it urgent? Mention landmarks, pole numbers, or safety risk."
-                className="w-full rounded-xl border border-line bg-paper px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none"
-              />
-            </div>
-          </div>
-
+          {/* 1. Photo */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-sm font-semibold">
-                3. Live location &amp; street address
-              </label>
-              <span className="rounded-full bg-paper-2 px-2.5 py-0.5 font-mono text-[10px] text-ink-2">
-                {ward} · {bucket}
-              </span>
+              <label className="text-sm font-semibold">{t.step1Photo}</label>
+              <div className="flex items-center gap-2">
+                {isDemoMode && SAMPLE_PHOTOS[category].length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next =
+                        (photoVariant + 1) % SAMPLE_PHOTOS[category].length
+                      setPhotoVariant(next)
+                      setPhotoUrl(defaultPhotoFor(category, next))
+                    }}
+                    className="rounded-full border border-line px-2.5 py-1 text-[11px] font-medium text-ink-2 hover:text-ink"
+                  >
+                    Cycle sample photo
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Search ANY place by name */}
+            {photoUrl ? (
+              <div className="relative overflow-hidden rounded-xl border border-line bg-paper">
+                <img
+                  src={photoUrl}
+                  alt="Uploaded issue preview"
+                  className="h-48 w-full object-cover"
+                />
+                <label className="absolute bottom-3 right-3 inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-card/95 px-3.5 py-1.5 text-xs font-semibold text-ink shadow backdrop-blur hover:text-brand">
+                  <Upload className="h-3.5 w-3.5" />
+                  {t.changePhoto}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="sr-only"
+                    onChange={handleFileUpload}
+                  />
+                </label>
+              </div>
+            ) : (
+              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-line bg-paper px-6 py-10 text-center transition-colors hover:border-brand">
+                <Camera className="h-8 w-8 text-brand" />
+                <span className="text-sm font-semibold text-ink">
+                  {t.uploadPhoto}
+                </span>
+                <span className="text-xs text-ink-3">JPG, PNG, or WebP</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="sr-only"
+                  onChange={handleFileUpload}
+                />
+              </label>
+            )}
+          </div>
+
+          {/* 2. Location */}
+          <div className="space-y-3">
+            <label className="block text-sm font-semibold">
+              {t.step2Location}
+            </label>
+
             <PlaceSearchBox
               bias={location}
-              placeholder="Search your street, landmark, colony, or city…"
+              placeholder={t.searchPlaceholder}
               onSelectPlace={(place) => {
                 if (watchIdRef.current != null && isGeolocationSupported()) {
                   navigator.geolocation.clearWatch(watchIdRef.current)
@@ -465,79 +501,53 @@ function ReportPage() {
                 setAddress(
                   [place.label, place.sublabel].filter(Boolean).join(', '),
                 )
-                show(`Location set to ${place.label}.`)
               }}
             />
 
-            {/* Live GPS Bar */}
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/5 p-3">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleUseLiveLocation}
                 disabled={geoStatus === 'locating'}
-                className="inline-flex items-center gap-1.5 rounded-full bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-sky-700 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-full bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-700 disabled:opacity-60"
               >
                 {geoStatus === 'locating' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <LocateFixed className="h-3.5 w-3.5" />
                 )}
-                {geoStatus === 'locating'
-                  ? 'Finding GPS…'
-                  : 'Use my live location'}
+                {geoStatus === 'locating' ? t.findingGps : t.useLiveGps}
               </button>
 
               <button
                 type="button"
                 onClick={handleToggleWatch}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold ${
                   geoStatus === 'watching'
                     ? 'border-sky-600 bg-sky-600/15 text-sky-700 dark:text-sky-300'
-                    : 'border-line bg-card text-ink-2 hover:border-sky-500 hover:text-ink'
+                    : 'border-line bg-paper text-ink-2 hover:text-ink'
                 }`}
               >
                 <Radio
-                  className={`h-3.5 w-3.5 ${geoStatus === 'watching' ? 'animate-pulse text-sky-600 dark:text-sky-300' : ''}`}
+                  className={`h-3.5 w-3.5 ${geoStatus === 'watching' ? 'animate-pulse' : ''}`}
                 />
-                {geoStatus === 'watching'
-                  ? 'Stop live tracking'
-                  : 'Track continuously'}
+                {geoStatus === 'watching' ? t.stopTrack : t.trackLive}
               </button>
 
-              <div className="ml-auto flex flex-wrap items-center gap-2 font-mono text-[10px] text-ink-2">
-                {locationSource === 'gps' && liveFix && (
-                  <span className="rounded-full bg-sky-600/15 px-2 py-0.5 font-semibold text-sky-700 dark:text-sky-300">
-                    GPS {formatAccuracy(liveFix.accuracyM)}
-                  </span>
-                )}
-                <a
-                  href={osmUrl(location)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-0.5 text-brand hover:underline"
-                >
-                  Open full map <ExternalLink className="h-2.5 w-2.5" />
-                </a>
-              </div>
-            </div>
+              {locationSource === 'gps' && liveFix && (
+                <span className="rounded-full bg-sky-600/15 px-2.5 py-1 font-mono text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                  GPS {formatAccuracy(liveFix.accuracyM)}
+                </span>
+              )}
 
-            {/* Resolved exact place name banner */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand/25 bg-brand-tint/45 px-3.5 py-2.5 text-xs">
-              <div className="min-w-0 flex-1">
-                <p className="font-mono text-[9px] font-semibold uppercase tracking-wider text-brand">
-                  {isGeocoding
-                    ? 'Finding exact place name…'
-                    : locationSource === 'gps'
-                      ? 'Detected live place'
-                      : 'Selected location'}
-                </p>
-                <p className="truncate font-semibold text-ink">
-                  {address || 'Drop a pin or tap Use my live location'}
-                </p>
-              </div>
-              <span className="shrink-0 font-mono text-[10px] text-ink-3">
-                {formatCoords(location)}
-              </span>
+              <a
+                href={osmUrl(location)}
+                target="_blank"
+                rel="noreferrer"
+                className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
+              >
+                Map <ExternalLink className="h-3 w-3" />
+              </a>
             </div>
 
             {geoMessage && (
@@ -546,26 +556,46 @@ function ReportPage() {
               </p>
             )}
 
-            <div className="flex flex-wrap gap-1.5">
-              {QUICK_LOCATIONS.map((loc) => (
-                <button
-                  key={loc.label}
-                  type="button"
-                  onClick={() => handleQuickLoc(loc)}
-                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    address === loc.address
-                      ? 'border-brand bg-brand-tint text-brand'
-                      : 'border-line bg-paper text-ink-2 hover:text-ink'
-                  }`}
-                >
-                  <MapPin className="mr-1 inline h-3 w-3" />
-                  {loc.label}
-                </button>
-              ))}
-            </div>
+            {isDemoMode && (
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_LOCATIONS.map((loc) => (
+                  <button
+                    key={loc.label}
+                    type="button"
+                    onClick={() => handleQuickLoc(loc)}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                      address === loc.address
+                        ? 'border-brand bg-brand-tint text-brand'
+                        : 'border-line bg-paper text-ink-2 hover:text-ink'
+                    }`}
+                  >
+                    <MapPin className="mr-1 inline h-3 w-3" />
+                    {loc.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {(address || isGeocoding) && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-brand/25 bg-brand-tint/45 px-3.5 py-2.5 text-xs">
+                <div className="min-w-0">
+                  <p className="font-mono text-[9px] font-semibold uppercase tracking-wider text-brand">
+                    {isGeocoding
+                      ? t.findingPlace
+                      : locationSource === 'gps'
+                        ? t.detectedPlace
+                        : t.selectedLocation}
+                  </p>
+                  <p className="truncate font-semibold text-ink">{address}</p>
+                </div>
+                <span className="shrink-0 font-mono text-[10px] text-ink-3">
+                  {formatCoords(location)}
+                </span>
+              </div>
+            )}
 
             <WardMap
-              issues={state.issues.filter((i) => i.status !== 'closed')}
+              issues={[]}
               pickedLocation={location}
               liveLocation={liveFix?.location ?? null}
               liveAccuracyM={liveFix?.accuracyM}
@@ -588,278 +618,195 @@ function ReportPage() {
               compact
             />
 
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="relative sm:col-span-2">
-                <input
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder="Street / landmark (auto-filled from GPS)"
-                  aria-label="Street address or landmark"
-                  className="w-full rounded-xl border border-line bg-paper px-3 py-2 pr-8 text-sm text-ink"
-                />
-                {isGeocoding && (
-                  <Loader2 className="absolute right-2.5 top-2.5 h-4 w-4 animate-spin text-brand" />
-                )}
-              </div>
-              <select
-                value={ward}
-                onChange={(e) => {
-                  const val = e.target.value
-                  setWard(val)
-                  const w = WARDS.find((x) => x.id === val)
-                  if (w) {
-                    setLocation(w.center)
-                    setLocationSource('preset')
-                    setMapFocus(w.center)
-                  }
-                }}
-                aria-label="Ward"
-                className="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink"
-              >
-                {ward === 'LIVE-GPS' && (
-                  <option value="LIVE-GPS">Live GPS Location</option>
-                )}
-                {WARDS.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <input
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder={t.addressPlaceholder}
+              aria-label={t.addressPlaceholder}
+              className="w-full rounded-xl border border-line bg-paper px-3.5 py-2.5 text-sm text-ink"
+            />
           </div>
 
+          {/* 3. Category */}
+          <div>
+            <label className="mb-2 block text-sm font-semibold">
+              {t.step3Category}
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {CATEGORIES.map((cat) => {
+                const Icon = CATEGORY_ICONS[cat]
+                const active = category === cat
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => handleCategoryChange(cat)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'border-brand bg-brand text-white dark:text-[#0e1312]'
+                        : 'border-line bg-paper text-ink-2 hover:border-brand hover:text-ink'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                    {t.categories[cat]}
+                  </button>
+                )
+              })}
+            </div>
+            {activeRule && (
+              <p className="mt-2 text-xs text-ink-2">
+                Routed to <strong className="text-ink">{activeRule.department}</strong>{' '}
+                · {activeRule.slaHours}h target
+              </p>
+            )}
+          </div>
+
+          {/* 4. Short description */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <label className="text-sm font-semibold">4. Photo evidence</label>
-              <div className="flex items-center gap-2">
-                {SAMPLE_PHOTOS[category].length > 1 && (
+            <label className="block text-sm font-semibold">
+              {t.step4Details}
+            </label>
+            <input
+              id="issue-title"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={t.titlePlaceholder}
+              aria-label={t.titleLabel}
+              className="w-full rounded-xl border border-line bg-paper px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none"
+              required
+            />
+            <textarea
+              id="issue-desc"
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder={t.descPlaceholder}
+              aria-label={t.descLabel}
+              className="w-full rounded-xl border border-line bg-paper px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none"
+            />
+          </div>
+
+          {/* Clean, simple duplicate prompt for residents (NO bucket codes or %) */}
+          {candidates.length > 0 && (
+            <section className="space-y-3 rounded-2xl border border-accent/45 bg-accent-tint/45 p-4">
+              <div>
+                <h2 className="font-display text-xl text-ink">
+                  {t.sameProblemTitle}
+                </h2>
+                <p className="mt-0.5 text-xs text-ink-2">
+                  {t.sameProblemBody}
+                </p>
+              </div>
+              {candidates.slice(0, 2).map((match) => (
+                <div
+                  key={match.issueId}
+                  className="flex flex-col gap-3 rounded-xl border border-line bg-card p-3 sm:flex-row sm:items-center"
+                >
+                  {match.photoUrl && (
+                    <img
+                      src={match.photoUrl}
+                      alt={match.title}
+                      className="h-20 w-full shrink-0 rounded-lg object-cover sm:h-16 sm:w-20"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-ink">
+                      {match.title}
+                    </p>
+                    <p className="truncate text-xs text-ink-2">
+                      {match.address} ·{' '}
+                      <strong className="text-ink">
+                        {formatDistance(match.distanceMeters)} {t.away}
+                      </strong>
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      const next = (photoVariant + 1) % SAMPLE_PHOTOS[category].length
-                      setPhotoVariant(next)
-                      setPhotoUrl(defaultPhotoFor(category, next))
-                    }}
-                    className="rounded-full border border-line px-2.5 py-1 text-[11px] font-medium text-ink-2 hover:text-ink"
+                    disabled={submitting}
+                    onClick={() => void handleSubmit(match.issueId)}
+                    className="shrink-0 rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 dark:text-[#0e1312]"
                   >
-                    Cycle sample photo
+                    {t.yesSame}
                   </button>
-                )}
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-brand/40 bg-brand-tint px-3 py-1 text-[11px] font-semibold text-brand">
-                  <Upload className="h-3 w-3" />
-                  Upload photo
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="sr-only"
-                    onChange={handleFileUpload}
-                  />
-                </label>
-              </div>
-            </div>
-            <div className="overflow-hidden rounded-xl border border-line bg-paper">
-              <img
-                src={photoUrl}
-                alt="Selected issue evidence preview"
-                className="h-44 w-full object-cover"
-              />
-            </div>
-          </div>
+                </div>
+              ))}
+            </section>
+          )}
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="rep-name"
-                className="mb-1 block text-xs font-medium text-ink-2"
-              >
-                Your name (optional)
-              </label>
+          {/* Optional private contact info */}
+          <div className="space-y-2 border-t border-line pt-4">
+            <p className="text-xs font-semibold text-ink-2">
+              {t.optionalContact}
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
               <input
-                id="rep-name"
                 value={reporterName}
                 onChange={(e) => setReporterName(e.target.value)}
-                placeholder="e.g. Aarav N."
+                placeholder={t.namePlaceholder}
+                aria-label={t.namePlaceholder}
                 className="w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink"
               />
-            </div>
-            <div>
-              <label
-                htmlFor="rep-contact"
-                className="mb-1 block text-xs font-medium text-ink-2"
-              >
-                Phone or email (masked publicly)
-              </label>
               <input
-                id="rep-contact"
                 value={reporterContact}
                 onChange={(e) => setReporterContact(e.target.value)}
-                placeholder="For status updates"
+                placeholder={t.contactPlaceholder}
+                aria-label={t.contactPlaceholder}
                 className="w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink"
               />
             </div>
+            <p className="text-[11px] text-ink-3">{t.privacyNote}</p>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-            <p className="text-xs text-ink-2">
-              <Camera className="mr-1 inline h-3.5 w-3.5 text-brand" />
-              Original report &amp; photo are always preserved.
-            </p>
+          <div className="flex flex-wrap justify-end gap-3 border-t border-line pt-4">
             <button
               type="submit"
-              className="inline-flex items-center gap-2 rounded-full bg-brand px-6 py-2.5 text-sm font-semibold text-white transition-transform hover:-translate-y-0.5 dark:text-[#0e1312]"
+              disabled={submitting}
+              className="inline-flex items-center gap-2 rounded-full bg-brand px-6 py-2.5 text-sm font-semibold text-white transition-transform hover:-translate-y-0.5 disabled:opacity-60 dark:text-[#0e1312]"
             >
               <Send className="h-4 w-4" />
-              Submit as new issue
+              {candidates.length > 0 ? t.noSeparate : t.submitNew}
             </button>
           </div>
         </form>
 
-        {/* Right: Live Duplicate Detector + Track Report */}
-        <div className="space-y-6 lg:col-span-5">
-          <section className="rounded-2xl border border-line bg-card p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-accent">
-                  Live Duplicate Check
-                </p>
-                <h2 className="mt-1 font-display text-2xl">
-                  Nearby matching issues
-                </h2>
-              </div>
-              <span className="rounded-full bg-paper-2 px-2.5 py-0.5 font-mono text-[10px] text-ink-2">
-                {bucket}
-              </span>
-            </div>
-            <p className="mt-1 text-xs text-ink-2">
-              Scored live from 3×3 location buckets, text similarity and
-              category rules.
-            </p>
-
-            {candidates.length === 0 ? (
-              <div className="mt-5 rounded-xl border border-dashed border-line bg-paper p-5 text-center text-sm text-ink-2">
-                <CheckCircle2 className="mx-auto mb-2 h-6 w-6 text-brand" />
-                No nearby duplicates detected for this pin and text yet. Your
-                submission will open a brand-new issue with a fresh SLA timer.
-              </div>
-            ) : (
-              <div className="mt-4 space-y-3">
-                {candidates.map(({ issue, score, primaryPhotoUrl }) => (
-                  <article
-                    key={issue.id}
-                    className="rounded-xl border border-line bg-paper p-3.5"
-                  >
-                    <div className="flex items-start gap-3">
-                      {primaryPhotoUrl && (
-                        <img
-                          src={primaryPhotoUrl}
-                          alt={issue.title}
-                          className="h-14 w-16 shrink-0 rounded-lg object-cover"
-                        />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[10px] font-semibold text-ink-3">
-                            {issue.id} · {issue.reportIds.length} linked
-                          </span>
-                          <SlaChip issue={issue} compact />
-                        </div>
-                        <h3 className="mt-0.5 truncate text-sm font-semibold text-ink">
-                          {issue.title}
-                        </h3>
-                        <p className="truncate text-xs text-ink-2">
-                          {issue.address}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="mt-3">
-                      <SimilarityMeter score={score} />
-                    </div>
-
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {score.reasons.map((r) => (
-                        <span
-                          key={r}
-                          className="rounded-full border border-line bg-card px-2 py-0.5 font-mono text-[10px] text-ink-2"
-                        >
-                          {r}
-                        </span>
-                      ))}
-                      {score.matchedTerms.map((t) => (
-                        <span
-                          key={t}
-                          className="rounded-full bg-accent-tint px-2 py-0.5 font-mono text-[10px] font-semibold text-ink"
-                        >
-                          “{t}”
-                        </span>
-                      ))}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleSubmit(issue.id)}
-                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 dark:text-[#0e1312]"
-                    >
-                      <GitMerge className="h-3.5 w-3.5" />
-                      Yes, attach my report to {issue.id}
-                    </button>
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
-
+        {/* Side column: Clean public report status lookup */}
+        <aside className="space-y-6 lg:col-span-5">
           <section className="rounded-2xl border border-line bg-card p-5">
             <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-brand">
-              Track Status History
+              {t.trackEyebrow}
             </p>
-            <h2 className="mt-1 font-display text-2xl">Track a report code</h2>
-            <div className="mt-3 flex gap-2">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ink-3" />
-                <input
-                  value={lookupCode}
-                  onChange={(e) => setLookupCode(e.target.value)}
-                  placeholder="Try RPT-1002 or RPT-1007"
-                  aria-label="Report tracking code"
-                  className="w-full rounded-xl border border-line bg-paper py-2 pl-9 pr-3 font-mono text-xs text-ink"
-                />
-              </div>
-            </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {['RPT-1002', 'RPT-1007', 'RPT-1012'].map((sample) => (
-                <button
-                  key={sample}
-                  type="button"
-                  onClick={() => setLookupCode(sample)}
-                  className="rounded-full border border-line px-2 py-0.5 font-mono text-[10px] text-ink-2 hover:border-brand hover:text-brand"
-                >
-                  {sample}
-                </button>
-              ))}
+            <h2 className="mt-1 font-display text-2xl">{t.trackTitle}</h2>
+            <div className="relative mt-3">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ink-3" />
+              <input
+                value={lookupCode}
+                onChange={(e) => setLookupCode(e.target.value)}
+                placeholder={t.trackPlaceholder}
+                aria-label={t.trackTitle}
+                className="w-full rounded-xl border border-line bg-paper py-2 pl-9 pr-3 font-mono text-xs text-ink"
+              />
             </div>
 
-            {trackedReport && trackedIssue ? (
+            {tracked ? (
               <div className="mt-4 space-y-3 rounded-xl border border-line bg-paper p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-xs font-semibold text-brand">
-                    {trackedReport.id} → {trackedIssue.id}
+                    {tracked.report.id} → {tracked.issue.id}
                   </span>
-                  <StatusBadge status={trackedIssue.status} />
+                  <StatusBadge status={tracked.issue.status} />
                 </div>
                 <p className="text-sm font-semibold text-ink">
-                  {trackedReport.title}
+                  {tracked.report.title}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <CategoryBadge category={trackedIssue.category} />
-                  <SlaChip issue={trackedIssue} />
+                  <CategoryBadge category={tracked.issue.category} />
+                  <SlaChip issue={tracked.issue} />
                 </div>
                 <p className="text-xs text-ink-2">
-                  Nearest ward location: {nearestWard(trackedReport.location).name} ·{' '}
-                  {trackedIssue.department}
+                  {tracked.issue.department} · {tracked.issue.address}
                 </p>
                 <ol className="space-y-2 border-t border-line pt-3">
-                  {trackedIssue.history
+                  {tracked.issue.timeline
                     .slice()
                     .reverse()
                     .slice(0, 4)
@@ -874,14 +821,15 @@ function ReportPage() {
                 </ol>
               </div>
             ) : (
-              lookupCode.trim() !== '' && (
+              lookupDone &&
+              lookupCode.trim() && (
                 <p className="mt-3 text-xs text-ink-3">
                   No report found for “{lookupCode}”.
                 </p>
               )
             )}
           </section>
-        </div>
+        </aside>
       </div>
 
       <Toast toast={toast} />

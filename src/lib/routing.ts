@@ -136,8 +136,8 @@ export function formatDuration(ms: number): string {
   const days = Math.floor(totalMinutes / 1440)
   const hours = Math.floor((totalMinutes % 1440) / 60)
   const mins = totalMinutes % 60
-  if (days > 0) return `${days}d ${hours}h`
-  if (hours > 0) return `${hours}h ${mins}m`
+  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`
+  if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`
   return `${Math.max(1, mins)}m`
 }
 
@@ -168,12 +168,13 @@ export function getSlaSnapshot(
   const elapsedPct = Math.min(100, Math.max(0, ((nowMs - startMs) / totalMs) * 100))
 
   if (remainingMs < 0) {
+    const overdue = formatDuration(remainingMs)
     return {
       state: 'overdue',
       remainingMs,
       elapsedPct: 100,
-      label: `Overdue by ${formatDuration(remainingMs)}`,
-      shortLabel: `-${formatDuration(remainingMs)}`,
+      label: `${overdue} overdue`,
+      shortLabel: `${overdue} overdue`,
       color: 'var(--status-critical)',
     }
   }
@@ -181,22 +182,24 @@ export function getSlaSnapshot(
   // Warning if under 25% of SLA left or under 4 hours left.
   const isWarning = remainingMs < totalMs * 0.25 || remainingMs < 4 * 3_600_000
   if (isWarning) {
+    const left = formatDuration(remainingMs)
     return {
       state: 'warning',
       remainingMs,
       elapsedPct,
-      label: `Due in ${formatDuration(remainingMs)}`,
-      shortLabel: formatDuration(remainingMs),
+      label: `Due in ${left}`,
+      shortLabel: `${left} left`,
       color: 'var(--status-warning)',
     }
   }
 
+  const left = formatDuration(remainingMs)
   return {
     state: 'ok',
     remainingMs,
     elapsedPct,
-    label: `${formatDuration(remainingMs)} left`,
-    shortLabel: formatDuration(remainingMs),
+    label: `${left} left`,
+    shortLabel: `${left} left`,
     color: 'var(--status-good)',
   }
 }

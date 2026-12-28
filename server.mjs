@@ -2,6 +2,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { extname, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
+import { handleApiRequest } from './server-api.mjs'
 import serverEntry from './dist/server/server.js'
 
 const PORT = Number(process.env.PORT || 3000)
@@ -55,6 +56,11 @@ const server = createServer(async (req, res) => {
       'http'
     const host = req.headers.host || `${HOST}:${PORT}`
     const url = new URL(rawUrl, `${protocol}://${host}`)
+
+    if (url.pathname.startsWith('/api/')) {
+      const handled = await handleApiRequest(req, res)
+      if (handled) return
+    }
 
     if (
       (req.method === 'GET' || req.method === 'HEAD') &&

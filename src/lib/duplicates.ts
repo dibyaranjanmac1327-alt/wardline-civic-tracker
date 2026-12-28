@@ -15,7 +15,7 @@ export const BUCKET_STEP = 0.0015
 export const MAX_DUPLICATE_DISTANCE_M = 350
 
 /** Minimum combined score to show as a duplicate suggestion. */
-export const DUPLICATE_THRESHOLD = 0.42
+export const DUPLICATE_THRESHOLD = 0.48
 
 const STOPWORDS = new Set([
   'the',
@@ -229,13 +229,17 @@ export function scoreMatch(
       : Math.max(0, 1 - d / MAX_DUPLICATE_DISTANCE_M)
 
   const { score: text, matchedTerms } = textSimilarity(input.text, target.text)
-  const categoryScore = sameCategory ? 1 : 0.2
+  const categoryScore = sameCategory ? 1 : 0.15
 
-  // Weighted score: spatial proximity + text similarity + category alignment.
+  // Weighted score: text evidence leads, proximity supports, category is a light boost.
   // Require being reasonably close (within neighbor buckets or MAX_DUPLICATE_DISTANCE_M).
   const spatialGate = neighborBucket || d <= MAX_DUPLICATE_DISTANCE_M ? 1 : 0
-  const raw = proximity * 0.48 + text * 0.37 + categoryScore * 0.15
-  const total = Math.round(Math.min(1, raw * spatialGate) * 100) / 100
+  const raw = text * 0.54 + proximity * 0.38 + categoryScore * 0.08
+  // Prevent same-category issues with different landmarks/descriptions from
+  // looking like strong duplicates solely because they sit in the same block.
+  const lowTextPenalty = text < 0.2 && d >= 25 ? 0.55 : 1
+  const total =
+    Math.round(Math.min(1, raw * spatialGate * lowTextPenalty) * 100) / 100
 
   const reasons: string[] = []
   reasons.push(`${formatDistance(d)} apart`)

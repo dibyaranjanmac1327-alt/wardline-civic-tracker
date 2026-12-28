@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -24,8 +25,6 @@ import type {
   Priority,
   Report,
 } from './types'
-
-const STORAGE_KEY = 'wardline-civic-state-v1'
 
 /* ---------------- Pure state reducers (tested in Vitest) ---------------- */
 
@@ -169,7 +168,6 @@ export function applyMergeIssues(
   const combinedReportIds = Array.from(
     new Set([...target.reportIds, ...source.reportIds]),
   )
-  // Keep stricter (shorter) SLA window if different categories merged
   const slaHours = Math.min(target.slaHours, source.slaHours)
 
   const merged = recomputeIssueGeometryAndSla(
@@ -185,7 +183,10 @@ export function applyMergeIssues(
           actor,
           kind: 'merged',
           message: `Merged ${source.id} (${source.reportIds.join(', ')}) into ${target.id}. Reason: ${reason}. SLA anchored to earliest report.`,
-          meta: { sourceIssueId: source.id, reportCount: combinedReportIds.length },
+          meta: {
+            sourceIssueId: source.id,
+            reportCount: combinedReportIds.length,
+          },
         },
       ],
     },
@@ -287,7 +288,6 @@ export function applySplitReport(
     ],
   }
 
-  // Automatically record dismissal so the pair doesn't immediately nag staff again
   const key = pairKey(sourceIssue.id, newIssueId)
   return {
     createdIssueId: newIssueId,
@@ -348,7 +348,7 @@ export function applyUpdateIssue(
 
   const entries = [...existing.history]
   let evSeq = state.seq.event
-  let next: Issue = { ...existing }
+  const next: Issue = { ...existing }
 
   if (patch.category && patch.category !== existing.category) {
     const rule = resolveRule(patch.category, state.rules)
@@ -480,23 +480,119 @@ export function applyDismissPair(
   }
 }
 
-/* ---------------- React Context + localStorage ---------------- */
+/* ---------------- Public (PII-free) API types ---------------- */
+
+export interface PublicIssue {
+  id: string
+  title: string
+  category: IssueCategory
+  department: string
+  priority: Priority
+  status: IssueStatus
+  ward: string
+  address: string
+  location: { lat: number; lng: number }
+  reportCount: number
+  slaHours: number
+  openedAt: string
+  slaDueAt: string
+  resolvedAt?: string
+  photoUrl: string
+  timeline: Array<{
+    id: string
+    at: string
+    kind: string
+    actor: string
+    message: string
+  }>
+}
+
+export interface PublicSummary {
+  stats: {
+    totalReports: number
+    totalIssues: number
+    activeIssues: number
+    duplicatesGrouped: number
+    pendingReviewCount: number
+  }
+  rules: DepartmentRule[]
+  issues: PublicIssue[]
+  featured:
+    | (PublicIssue & {
+        reportThumbs: Array<{ id: string; title: string; photoUrl: string }>
+      })
+    | null
+}
+
+export interface PublicDuplicateMatch {
+  issueId: string
+  title: string
+  address: string
+  category: IssueCategory
+  status: IssueStatus
+  reportCount: number
+  distanceMeters: number
+  photoUrl: string
+}
+
+export interface SubmitResult {
+  reportId: string
+  issueId: string
+  attached: boolean
+  department: string
+  slaHours: number
+}
+
+export interface LookupResult {
+  report: {
+    id: string
+    title: string
+    category: IssueCategory
+    photoUrl: string
+    address: string
+    location: { lat: number; lng: number }
+    createdAt: string
+  }
+  issue: PublicIssue
+}
+
+export interface AuthState {
+  checked: boolean
+  authenticated: boolean
+  user: { username: string; role: string } | null
+}
+
+/* ---------------- React Context backed by shared server API ---------------- */
 
 interface CivicContextValue {
+  publicSummary: PublicSummary | null
   state: CivicState
-  hydrated: boolean
   duplicatePairs: DuplicatePair[]
   reportsById: Map<string, Report>
+  auth: AuthState
+  loadingStaff: boolean
+  apiError: string | null
+  refreshPublic: () => Promise<void>
+  refreshStaff: () => Promise<void>
+  checkDuplicates: (draft: {
+    title: string
+    description: string
+    category: IssueCategory
+    location: { lat: number; lng: number }
+  }) => Promise<PublicDuplicateMatch[]>
   submitReport: (
     draft: DraftReportInput,
     attachToIssueId?: string,
-  ) => { report: Report; issue: Issue }
-  mergeIssues: (targetId: string, sourceId: string, reason?: string) => void
+  ) => Promise<SubmitResult>
+  lookupReport: (code: string) => Promise<LookupResult | null>
+  login: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>
+  logout: () => Promise<void>
+  mergeIssues: (targetId: string, sourceId: string, reason?: string) => Promise<void>
   splitReport: (
     issueId: string,
     reportId: string,
     reason?: string,
-  ) => string | undefined
+  ) => Promise<string | undefined>
   updateIssue: (
     issueId: string,
     patch: Partial<{
@@ -507,130 +603,281 @@ interface CivicContextValue {
       category: IssueCategory
     }>,
     note?: string,
-  ) => void
-  dismissPair: (aId: string, bId: string, reason?: string) => void
-  restorePair: (key: string) => void
+  ) => Promise<void>
+  dismissPair: (aId: string, bId: string, reason?: string) => Promise<void>
+  restorePair: (key: string) => Promise<void>
   updateRule: (
     category: IssueCategory,
     patch: Partial<Omit<DepartmentRule, 'category'>>,
-  ) => void
-  reapplyRulesToOpen: () => void
-  resetDemo: () => void
+  ) => Promise<void>
+  reapplyRulesToOpen: () => Promise<void>
+  resetDemo: () => Promise<void>
 }
 
 const CivicContext = createContext<CivicContextValue | null>(null)
 
 export function CivicStoreProvider({ children }: { children: ReactNode }) {
+  const [publicSummary, setPublicSummary] = useState<PublicSummary | null>(null)
   const [state, setState] = useState<CivicState>(() => createSeedState())
-  const [hydrated, setHydrated] = useState(false)
+  const [duplicatePairs, setDuplicatePairs] = useState<DuplicatePair[]>([])
+  const [auth, setAuth] = useState<AuthState>({
+    checked: false,
+    authenticated: false,
+    user: null,
+  })
+  const [loadingStaff, setLoadingStaff] = useState(false)
+  const [apiError, setApiError] = useState<string | null>(null)
 
-  useEffect(() => {
+  const refreshPublic = useCallback(async () => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY)
-      if (raw) {
-        const parsed = JSON.parse(raw) as CivicState
-        if (parsed && Array.isArray(parsed.issues) && Array.isArray(parsed.reports)) {
-          setState(parsed)
-        }
-      }
+      const res = await fetch('/api/public/summary', { credentials: 'same-origin' })
+      if (!res.ok) return
+      const data = (await res.json()) as PublicSummary
+      setPublicSummary(data)
+      setApiError(null)
     } catch {
-      /* ignore corrupt cache */
+      /* offline or SSR */
     }
-    setHydrated(true)
+  }, [])
+
+  const refreshStaff = useCallback(async () => {
+    setLoadingStaff(true)
+    try {
+      const res = await fetch('/api/staff/state', { credentials: 'same-origin' })
+      if (res.status === 401) {
+        setAuth({ checked: true, authenticated: false, user: null })
+        return
+      }
+      if (!res.ok) return
+      const data = (await res.json()) as {
+        state: CivicState
+        duplicatePairs: DuplicatePair[]
+      }
+      setState(data.state)
+      setDuplicatePairs(data.duplicatePairs)
+      setApiError(null)
+    } finally {
+      setLoadingStaff(false)
+    }
   }, [])
 
   useEffect(() => {
-    if (!hydrated) return
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-    } catch {
-      /* quota exceeded (e.g. huge photo) */
-    }
-  }, [state, hydrated])
+    void refreshPublic()
+    void (async () => {
+      try {
+        const res = await fetch('/api/auth/me', { credentials: 'same-origin' })
+        if (!res.ok) {
+          setAuth({ checked: true, authenticated: false, user: null })
+          return
+        }
+        const data = (await res.json()) as {
+          authenticated: boolean
+          user?: { username: string; role: string }
+        }
+        setAuth({
+          checked: true,
+          authenticated: data.authenticated,
+          user: data.user ?? null,
+        })
+        if (data.authenticated) {
+          await refreshStaff()
+        }
+      } catch {
+        setAuth({ checked: true, authenticated: false, user: null })
+      }
+    })()
+  }, [refreshPublic, refreshStaff])
 
+  // Compute safe fallback pairs only when authenticated staff view hasn't received server pairs
   const reportsById = useMemo(
     () => new Map(state.reports.map((r) => [r.id, r])),
     [state.reports],
   )
 
-  const duplicatePairs = useMemo(() => {
-    const dismissedKeys = new Set(state.dismissed.map((d) => d.key))
-    return findDuplicatePairs(state.issues, state.reports, dismissedKeys)
-  }, [state.issues, state.reports, state.dismissed])
+  const applyStaffResponse = useCallback(
+    (data: { state: CivicState; duplicatePairs: DuplicatePair[] }) => {
+      setState(data.state)
+      setDuplicatePairs(data.duplicatePairs)
+      void refreshPublic()
+    },
+    [refreshPublic],
+  )
 
   const value = useMemo<CivicContextValue>(
     () => ({
+      publicSummary,
       state,
-      hydrated,
-      duplicatePairs,
-      reportsById,
-      submitReport: (draft, attachToIssueId) => {
-        const res = applySubmitReport(state, draft, attachToIssueId)
-        setState(res.state)
-        return { report: res.report, issue: res.issue }
-      },
-      mergeIssues: (targetId, sourceId, reason) =>
-        setState((prev) => applyMergeIssues(prev, targetId, sourceId, undefined, reason)),
-      splitReport: (issueId, reportId, reason) => {
-        const res = applySplitReport(state, issueId, reportId, undefined, reason)
-        setState(res.state)
-        return res.createdIssueId
-      },
-      updateIssue: (issueId, patch, note) =>
-        setState((prev) => applyUpdateIssue(prev, issueId, patch, undefined, note)),
-      dismissPair: (aId, bId, reason) =>
-        setState((prev) => applyDismissPair(prev, aId, bId, reason)),
-      restorePair: (key) =>
-        setState((prev) => ({
-          ...prev,
-          dismissed: prev.dismissed.filter((d) => d.key !== key),
-        })),
-      updateRule: (category, patch) =>
-        setState((prev) => ({
-          ...prev,
-          rules: prev.rules.map((r) =>
-            r.category === category ? { ...r, ...patch } : r,
+      duplicatePairs: auth.authenticated
+        ? duplicatePairs
+        : findDuplicatePairs(
+            state.issues,
+            state.reports,
+            new Set(state.dismissed.map((d) => d.key)),
           ),
-        })),
-      reapplyRulesToOpen: () =>
-        setState((prev) => {
-          const nowIso = new Date().toISOString()
-          let ev = prev.seq.event
-          const issues = prev.issues.map((iss) => {
-            if (iss.status === 'resolved' || iss.status === 'closed') return iss
-            const rule = resolveRule(iss.category, prev.rules)
-            return {
-              ...iss,
-              department: rule.department,
-              assignee: rule.defaultCrew,
-              priority: rule.priority,
-              slaHours: rule.slaHours,
-              slaDueAt: computeSlaDueAt(iss.openedAt, rule.slaHours),
-              history: [
-                ...iss.history,
-                {
-                  id: `EV-${ev++}`,
-                  at: nowIso,
-                  actor: 'Rule Engine',
-                  kind: 'sla_updated' as const,
-                  message: `Re-applied rule: ${rule.department}, ${rule.slaHours}h SLA, ${rule.priority} priority.`,
-                },
-              ],
-            }
-          })
-          return { ...prev, issues, seq: { ...prev.seq, event: ev } }
-        }),
-      resetDemo: () => {
-        const fresh = createSeedState()
-        setState(fresh)
-        try {
-          localStorage.removeItem(STORAGE_KEY)
-        } catch {
-          /* ignore */
+      reportsById,
+      auth,
+      loadingStaff,
+      apiError,
+      refreshPublic,
+      refreshStaff,
+      checkDuplicates: async (draft) => {
+        const res = await fetch('/api/public/duplicates', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(draft),
+        })
+        if (!res.ok) return []
+        const data = (await res.json()) as { candidates: PublicDuplicateMatch[] }
+        return data.candidates
+      },
+      submitReport: async (draft, attachToIssueId) => {
+        const res = await fetch('/api/public/reports', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...draft, attachToIssueId }),
+        })
+        if (!res.ok) {
+          const err = (await res.json().catch(() => ({}))) as { error?: string }
+          throw new Error(err.error || 'Could not submit report')
         }
+        const data = (await res.json()) as SubmitResult
+        void refreshPublic()
+        if (auth.authenticated) void refreshStaff()
+        return data
+      },
+      lookupReport: async (code) => {
+        const q = code.trim()
+        if (!q) return null
+        const res = await fetch(
+          `/api/public/reports/${encodeURIComponent(q)}`,
+        )
+        if (!res.ok) return null
+        return (await res.json()) as LookupResult
+      },
+      login: async (username, password) => {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ username, password }),
+        })
+        const data = (await res.json().catch(() => ({}))) as {
+          authenticated?: boolean
+          user?: { username: string; role: string }
+          error?: string
+        }
+        if (!res.ok || !data.authenticated) {
+          return { ok: false, error: data.error || 'Sign-in failed' }
+        }
+        setAuth({
+          checked: true,
+          authenticated: true,
+          user: data.user ?? null,
+        })
+        await refreshStaff()
+        return { ok: true }
+      },
+      logout: async () => {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          credentials: 'same-origin',
+        })
+        setAuth({ checked: true, authenticated: false, user: null })
+      },
+      mergeIssues: async (targetId, sourceId, reason) => {
+        const res = await fetch('/api/staff/merge', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ targetId, sourceId, reason }),
+        })
+        if (res.ok) applyStaffResponse(await res.json())
+      },
+      splitReport: async (issueId, reportId, reason) => {
+        const res = await fetch('/api/staff/split', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ issueId, reportId, reason }),
+        })
+        if (!res.ok) return undefined
+        const data = (await res.json()) as {
+          createdIssueId?: string
+          state: CivicState
+          duplicatePairs: DuplicatePair[]
+        }
+        applyStaffResponse(data)
+        return data.createdIssueId
+      },
+      updateIssue: async (issueId, patch, note) => {
+        const res = await fetch(
+          `/api/staff/issues/${encodeURIComponent(issueId)}`,
+          {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ patch, note }),
+          },
+        )
+        if (res.ok) applyStaffResponse(await res.json())
+      },
+      dismissPair: async (aId, bId, reason) => {
+        const res = await fetch('/api/staff/dismiss', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ aId, bId, reason }),
+        })
+        if (res.ok) applyStaffResponse(await res.json())
+      },
+      restorePair: async (key) => {
+        const res = await fetch('/api/staff/restore', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ key }),
+        })
+        if (res.ok) applyStaffResponse(await res.json())
+      },
+      updateRule: async (category, patch) => {
+        const res = await fetch(
+          `/api/staff/rules/${encodeURIComponent(category)}`,
+          {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify(patch),
+          },
+        )
+        if (res.ok) applyStaffResponse(await res.json())
+      },
+      reapplyRulesToOpen: async () => {
+        const res = await fetch('/api/staff/rules/reapply', {
+          method: 'POST',
+          credentials: 'same-origin',
+        })
+        if (res.ok) applyStaffResponse(await res.json())
+      },
+      resetDemo: async () => {
+        const res = await fetch('/api/staff/reset', {
+          method: 'POST',
+          credentials: 'same-origin',
+        })
+        if (res.ok) applyStaffResponse(await res.json())
       },
     }),
-    [state, hydrated, duplicatePairs, reportsById],
+    [
+      publicSummary,
+      state,
+      duplicatePairs,
+      reportsById,
+      auth,
+      loadingStaff,
+      apiError,
+      refreshPublic,
+      refreshStaff,
+      applyStaffResponse,
+    ],
   )
 
   return (

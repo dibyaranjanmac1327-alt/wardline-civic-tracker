@@ -6,13 +6,15 @@ import { Wordmark } from './Brand'
 
 export function SiteHeader() {
   const { theme, toggle } = useTheme()
-  const { duplicatePairs } = useCivicStore()
-  const queueCount = duplicatePairs.length
+  const { publicSummary, duplicatePairs, auth } = useCivicStore()
+  const queueCount = auth.authenticated
+    ? duplicatePairs.length
+    : (publicSummary?.stats.pendingReviewCount ?? duplicatePairs.length)
 
   const nav = [
     { to: '/report', label: 'Report issue' },
     { to: '/staff', label: 'Staff desk', badge: queueCount },
-    { to: '/rules', label: 'SLA & rules' },
+    { to: '/rules', label: 'How & SLA rules' },
   ] as const
 
   return (
@@ -40,8 +42,15 @@ export function SiteHeader() {
             >
               {item.label}
               {'badge' in item && item.badge > 0 && (
-                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1.5 font-mono text-[10px] font-semibold text-white">
+                <span
+                  title={`${item.badge} possible duplicate${item.badge === 1 ? '' : 's'} awaiting review`}
+                  className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1.5 font-mono text-[10px] font-semibold text-white"
+                >
                   {item.badge}
+                  <span className="sr-only">
+                    {' '}
+                    items awaiting review
+                  </span>
                 </span>
               )}
             </Link>

@@ -1,12 +1,17 @@
-app = 'wardline-civic-tracker'
+# fly.toml app configuration file generated for civic-tracker on 2026-12-28T08:42:29+05:30
+#
+# See https://docs.fly.io/reference/configuration for information about how to use this file.
+#
+
+app = 'civic-tracker'
 primary_region = 'sin'
 
 [build]
   dockerfile = 'Dockerfile'
 
 [env]
-  NODE_ENV = 'production'
   HOST = '0.0.0.0'
+  NODE_ENV = 'production'
   PORT = '3000'
 
 [http_service]
@@ -19,5 +24,4 @@ primary_region = 'sin'
 
 [[vm]]
   memory = '512mb'
-  cpu_kind = 'shared'
   cpus = 1
