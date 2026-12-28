@@ -1,8 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
 import {
   CheckCircle2,
+  ExternalLink,
   GitMerge,
   History,
+  LocateFixed,
   MapPin,
   RotateCcw,
   Search,
@@ -20,9 +22,16 @@ import {
   SlaProgressBar,
   StatusBadge,
 } from '../components/CivicBadges'
+import { PlaceSearchBox } from '../components/PlaceSearchBox'
 import { Toast, useToast } from '../components/Toast'
 import { WardMap } from '../components/WardMap'
 import { distanceMeters, formatDistance } from '../lib/duplicates'
+import {
+  formatAccuracy,
+  formatCoords,
+  googleMapsUrl,
+  osmUrl,
+} from '../lib/geolocation'
 import {
   CATEGORY_LABELS,
   STATUS_META,
@@ -32,7 +41,7 @@ import {
 } from '../lib/routing'
 import { WARDS } from '../lib/seed'
 import { useCivicStore } from '../lib/store'
-import type { IssueCategory, IssueStatus, Priority } from '../lib/types'
+import type { GeoPoint, IssueCategory, IssueStatus, Priority } from '../lib/types'
 
 type StaffTab = 'issues' | 'moderation' | 'map'
 
@@ -92,6 +101,7 @@ function StaffPage() {
   const [slaFilter, setSlaFilter] = useState('all')
   const [manualMergeId, setManualMergeId] = useState('')
   const [noteText, setNoteText] = useState('')
+  const [mapFocus, setMapFocus] = useState<GeoPoint | null>(null)
 
   useEffect(() => {
     if (search.tab) setTab(search.tab)
@@ -416,6 +426,25 @@ function StaffPage() {
                       {WARDS.find((w) => w.id === selectedIssue.ward)?.name ??
                         selectedIssue.ward}
                     </p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[10px] text-ink-3">
+                      <span>{formatCoords(selectedIssue.location)}</span>
+                      <a
+                        href={googleMapsUrl(selectedIssue.location)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 font-semibold text-brand hover:underline"
+                      >
+                        Google Maps <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
+                      <a
+                        href={osmUrl(selectedIssue.location)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 text-ink-2 hover:text-brand hover:underline"
+                      >
+                        OSM <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
+                    </div>
                   </div>
                   <SlaChip issue={selectedIssue} />
                 </div>
@@ -601,8 +630,24 @@ function StaffPage() {
                               {rep.description}
                             </p>
                             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-mono text-[10px] text-ink-3">
-                                By {rep.reporterName} · {rep.bucket}
+                              <span className="inline-flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-ink-3">
+                                <span>
+                                  By {rep.reporterName} · {rep.bucket}
+                                </span>
+                                {rep.locationSource === 'gps' && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-sky-600/15 px-2 py-0.5 font-semibold text-sky-700 dark:text-sky-300">
+                                    <LocateFixed className="h-2.5 w-2.5" />
+                                    Live GPS {formatAccuracy(rep.locationAccuracyM)}
+                                  </span>
+                                )}
+                                <a
+                                  href={googleMapsUrl(rep.location)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-brand hover:underline"
+                                >
+                                  Pin
+                                </a>
                               </span>
                               {selectedReports.length > 1 && (
                                 <button
@@ -876,9 +921,46 @@ function StaffPage() {
       {/* TAB: MAP */}
       {tab === 'map' && (
         <div className="mt-6 space-y-4">
+          <div className="grid gap-3 md:grid-cols-[1fr_auto] md:items-center">
+            <PlaceSearchBox
+              placeholder="Jump map to any city, landmark, or street…"
+              onSelectPlace={(place) => {
+                setMapFocus(place.location)
+                show(`Centered map on ${place.label}.`)
+              }}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setMapFocus({ lat: 20.2958, lng: 85.8265 })}
+                className="rounded-full border border-line bg-card px-3.5 py-1.5 text-xs font-semibold text-ink-2 hover:border-brand hover:text-brand"
+              >
+                Demo city wards
+              </button>
+              {state.issues
+                .filter((iss) =>
+                  iss.reportIds.some(
+                    (id) => reportsById.get(id)?.locationSource === 'gps',
+                  ),
+                )
+                .map((iss) => (
+                  <button
+                    key={iss.id}
+                    type="button"
+                    onClick={() => setMapFocus(iss.location)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/10 px-3.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
+                  >
+                    <LocateFixed className="h-3.5 w-3.5" />
+                    Live GPS: {iss.id}
+                  </button>
+                ))}
+            </div>
+          </div>
           <WardMap
+            defaultView="pins"
             issues={state.issues.filter((i) => i.status !== 'closed')}
             selectedId={selectedIssue?.id}
+            focusCenter={mapFocus}
             onSelectIssue={(id) => {
               setSelectedId(id)
               setTab('issues')
@@ -889,9 +971,10 @@ function StaffPage() {
             }))}
           />
           <p className="text-xs text-ink-2">
-            Click any pin on the map to open its full report list, SLA timer,
-            merge/split controls, and audit trail. Dashed amber lines mark
-            active duplicate candidates waiting for moderation.
+            Switch between <strong>Google Maps</strong>, <strong>Satellite</strong>,
+            and <strong>Ward Pins</strong> anytime. Click any pin to open its
+            report list, Google Maps navigation links, SLA timer, and merge/split
+            controls.
           </p>
         </div>
       )}

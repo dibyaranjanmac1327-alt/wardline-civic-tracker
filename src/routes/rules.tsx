@@ -149,7 +149,20 @@ function RulesPage() {
           </p>
           <h2 className="mt-1 font-display text-2xl">SLA snapshot by ward</h2>
           <div className="mt-4 space-y-3">
-            {WARDS.map((w) => {
+            {[
+              ...WARDS,
+              ...(state.issues.some((i) => i.ward === 'LIVE-GPS')
+                ? [
+                    {
+                      id: 'LIVE-GPS',
+                      name: 'Live GPS Reports',
+                      zone: 'External',
+                      officer: 'Nearest Municipal Desk',
+                      center: { lat: 0, lng: 0 },
+                    },
+                  ]
+                : []),
+            ].map((w) => {
               const wardIssues = state.issues.filter((i) => i.ward === w.id)
               const overdue = wardIssues.filter(
                 (i) => getSlaSnapshot(i).state === 'overdue',

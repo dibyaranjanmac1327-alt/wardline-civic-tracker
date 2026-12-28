@@ -2,14 +2,18 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import {
   Camera,
   CheckCircle2,
+  ExternalLink,
   GitMerge,
+  Loader2,
+  LocateFixed,
   MapPin,
+  Radio,
   Search,
   Send,
   Sparkles,
   Upload,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   CATEGORY_ICONS,
   CategoryBadge,
@@ -17,9 +21,23 @@ import {
   SlaChip,
   StatusBadge,
 } from '../components/CivicBadges'
+import { PlaceSearchBox } from '../components/PlaceSearchBox'
 import { Toast, useToast } from '../components/Toast'
 import { WardMap, nearestWard } from '../components/WardMap'
 import { findDuplicateCandidatesForDraft, toBucket } from '../lib/duplicates'
+import {
+  formatAccuracy,
+  formatCoords,
+  isGeolocationSupported,
+  mapGeoError,
+  osmUrl,
+  requestCurrentLocation,
+  resolveWardForLocation,
+  reverseGeocode,
+  toLiveFix,
+  type GeoStatus,
+  type LiveFix,
+} from '../lib/geolocation'
 import { SAMPLE_PHOTOS, defaultPhotoFor, readFileAsDataUrl } from '../lib/photos'
 import { CATEGORY_LABELS, formatShortTime, resolveRule } from '../lib/routing'
 import { QUICK_LOCATIONS, WARDS } from '../lib/seed'
@@ -54,6 +72,17 @@ function ReportPage() {
   const [location, setLocation] = useState<GeoPoint>(
     QUICK_LOCATIONS[0].location,
   )
+  const [locationSource, setLocationSource] = useState<
+    'gps' | 'manual' | 'preset'
+  >('preset')
+  const [liveFix, setLiveFix] = useState<LiveFix | null>(null)
+  const [geoStatus, setGeoStatus] = useState<GeoStatus>('idle')
+  const [geoMessage, setGeoMessage] = useState<string>('')
+  const [isGeocoding, setIsGeocoding] = useState(false)
+  const [mapFocus, setMapFocus] = useState<GeoPoint | null>(null)
+  const watchIdRef = useRef<number | null>(null)
+  const geocodeAbortRef = useRef<AbortController | null>(null)
+
   const [address, setAddress] = useState(QUICK_LOCATIONS[0].address)
   const [ward, setWard] = useState(QUICK_LOCATIONS[0].ward)
   const [photoUrl, setPhotoUrl] = useState(defaultPhotoFor('pothole', 0))
@@ -66,6 +95,104 @@ function ReportPage() {
     attached: boolean
   } | null>(null)
   const [lookupCode, setLookupCode] = useState(initialCode ?? '')
+
+  // Clean up live GPS watch and any in-flight reverse-geocode on unmount
+  useEffect(() => {
+    return () => {
+      if (watchIdRef.current != null && isGeolocationSupported()) {
+        navigator.geolocation.clearWatch(watchIdRef.current)
+      }
+      geocodeAbortRef.current?.abort()
+    }
+  }, [])
+
+  const applyGpsFix = async (fix: LiveFix, reCenter: boolean) => {
+    setLiveFix(fix)
+    setLocation(fix.location)
+    setLocationSource('gps')
+    const wardMatch = resolveWardForLocation(fix.location, WARDS)
+    setWard(wardMatch.wardId)
+    if (reCenter) setMapFocus(fix.location)
+
+    geocodeAbortRef.current?.abort()
+    const controller = new AbortController()
+    geocodeAbortRef.current = controller
+    setIsGeocoding(true)
+    const geo = await reverseGeocode(fix.location, controller.signal)
+    if (!controller.signal.aborted) {
+      setAddress(geo.address)
+      setIsGeocoding(false)
+    }
+  }
+
+  const handleUseLiveLocation = async () => {
+    if (!isGeolocationSupported()) {
+      setGeoStatus('unavailable')
+      setGeoMessage('Your browser does not support live GPS geolocation.')
+      return
+    }
+    setGeoStatus('locating')
+    setGeoMessage('')
+    try {
+      const fix = await requestCurrentLocation()
+      setGeoStatus('ready')
+      await applyGpsFix(fix, true)
+      show(
+        `Live GPS locked (${formatAccuracy(fix.accuracyM)}). Street address updated.`,
+      )
+    } catch (err) {
+      if (err && typeof err === 'object' && 'code' in err) {
+        const mapped = mapGeoError(err as GeolocationPositionError)
+        setGeoStatus(mapped.status)
+        setGeoMessage(mapped.message)
+      } else {
+        setGeoStatus('error')
+        setGeoMessage('Could not read your device location.')
+      }
+    }
+  }
+
+  const handleToggleWatch = () => {
+    if (!isGeolocationSupported()) {
+      setGeoStatus('unavailable')
+      setGeoMessage('Your browser does not support live GPS tracking.')
+      return
+    }
+    if (watchIdRef.current != null) {
+      navigator.geolocation.clearWatch(watchIdRef.current)
+      watchIdRef.current = null
+      setGeoStatus(liveFix ? 'ready' : 'idle')
+      show('Live GPS tracking paused. Pin stays locked at last position.')
+      return
+    }
+
+    setGeoStatus('watching')
+    setGeoMessage('')
+    let first = true
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        const fix = toLiveFix(pos)
+        setGeoStatus('watching')
+        void applyGpsFix(fix, first)
+        first = false
+      },
+      (err) => {
+        const mapped = mapGeoError(err)
+        setGeoStatus(mapped.status)
+        setGeoMessage(mapped.message)
+        if (watchIdRef.current != null) {
+          navigator.geolocation.clearWatch(watchIdRef.current)
+          watchIdRef.current = null
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15_000,
+        maximumAge: 2_000,
+      },
+    )
+    show('Live GPS tracking enabled — updates as you move.')
+  }
 
   const bucket = toBucket(location.lat, location.lng)
   const matchedRule = resolveRule(category, state.rules)
@@ -92,7 +219,14 @@ function ReportPage() {
   }
 
   const handleQuickLoc = (loc: (typeof QUICK_LOCATIONS)[number]) => {
+    if (watchIdRef.current != null && isGeolocationSupported()) {
+      navigator.geolocation.clearWatch(watchIdRef.current)
+      watchIdRef.current = null
+      setGeoStatus(liveFix ? 'ready' : 'idle')
+    }
     setLocation(loc.location)
+    setLocationSource('preset')
+    setMapFocus(loc.location)
     setAddress(loc.address)
     setWard(loc.ward)
   }
@@ -135,6 +269,9 @@ function ReportPage() {
         photoUrl,
         photoCaption: `Uploaded for ${address}`,
         location,
+        locationAccuracyM:
+          locationSource === 'gps' ? liveFix?.accuracyM : undefined,
+        locationSource,
         address: address.trim() || `Near ${ward}`,
         ward,
         reporterName,
@@ -303,12 +440,111 @@ function ReportPage() {
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-sm font-semibold">
-                3. Pin location &amp; street address
+                3. Live location &amp; street address
               </label>
               <span className="rounded-full bg-paper-2 px-2.5 py-0.5 font-mono text-[10px] text-ink-2">
                 {ward} · {bucket}
               </span>
             </div>
+
+            {/* Search ANY place by name */}
+            <PlaceSearchBox
+              bias={location}
+              placeholder="Search your street, landmark, colony, or city…"
+              onSelectPlace={(place) => {
+                if (watchIdRef.current != null && isGeolocationSupported()) {
+                  navigator.geolocation.clearWatch(watchIdRef.current)
+                  watchIdRef.current = null
+                  setGeoStatus(liveFix ? 'ready' : 'idle')
+                }
+                const wardMatch = resolveWardForLocation(place.location, WARDS)
+                setLocation(place.location)
+                setLocationSource('manual')
+                setWard(wardMatch.wardId)
+                setMapFocus(place.location)
+                setAddress(
+                  [place.label, place.sublabel].filter(Boolean).join(', '),
+                )
+                show(`Location set to ${place.label}.`)
+              }}
+            />
+
+            {/* Live GPS Bar */}
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/5 p-3">
+              <button
+                type="button"
+                onClick={handleUseLiveLocation}
+                disabled={geoStatus === 'locating'}
+                className="inline-flex items-center gap-1.5 rounded-full bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-sky-700 disabled:opacity-60"
+              >
+                {geoStatus === 'locating' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <LocateFixed className="h-3.5 w-3.5" />
+                )}
+                {geoStatus === 'locating'
+                  ? 'Finding GPS…'
+                  : 'Use my live location'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleWatch}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                  geoStatus === 'watching'
+                    ? 'border-sky-600 bg-sky-600/15 text-sky-700 dark:text-sky-300'
+                    : 'border-line bg-card text-ink-2 hover:border-sky-500 hover:text-ink'
+                }`}
+              >
+                <Radio
+                  className={`h-3.5 w-3.5 ${geoStatus === 'watching' ? 'animate-pulse text-sky-600 dark:text-sky-300' : ''}`}
+                />
+                {geoStatus === 'watching'
+                  ? 'Stop live tracking'
+                  : 'Track continuously'}
+              </button>
+
+              <div className="ml-auto flex flex-wrap items-center gap-2 font-mono text-[10px] text-ink-2">
+                {locationSource === 'gps' && liveFix && (
+                  <span className="rounded-full bg-sky-600/15 px-2 py-0.5 font-semibold text-sky-700 dark:text-sky-300">
+                    GPS {formatAccuracy(liveFix.accuracyM)}
+                  </span>
+                )}
+                <a
+                  href={osmUrl(location)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-0.5 text-brand hover:underline"
+                >
+                  Open full map <ExternalLink className="h-2.5 w-2.5" />
+                </a>
+              </div>
+            </div>
+
+            {/* Resolved exact place name banner */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand/25 bg-brand-tint/45 px-3.5 py-2.5 text-xs">
+              <div className="min-w-0 flex-1">
+                <p className="font-mono text-[9px] font-semibold uppercase tracking-wider text-brand">
+                  {isGeocoding
+                    ? 'Finding exact place name…'
+                    : locationSource === 'gps'
+                      ? 'Detected live place'
+                      : 'Selected location'}
+                </p>
+                <p className="truncate font-semibold text-ink">
+                  {address || 'Drop a pin or tap Use my live location'}
+                </p>
+              </div>
+              <span className="shrink-0 font-mono text-[10px] text-ink-3">
+                {formatCoords(location)}
+              </span>
+            </div>
+
+            {geoMessage && (
+              <p className="rounded-xl border border-accent/40 bg-accent-tint/60 px-3 py-2 text-xs text-ink">
+                {geoMessage}
+              </p>
+            )}
 
             <div className="flex flex-wrap gap-1.5">
               {QUICK_LOCATIONS.map((loc) => (
@@ -331,34 +567,58 @@ function ReportPage() {
             <WardMap
               issues={state.issues.filter((i) => i.status !== 'closed')}
               pickedLocation={location}
+              liveLocation={liveFix?.location ?? null}
+              liveAccuracyM={liveFix?.accuracyM}
+              focusCenter={mapFocus}
               onPickLocation={(loc, nearestW) => {
+                if (watchIdRef.current != null && isGeolocationSupported()) {
+                  navigator.geolocation.clearWatch(watchIdRef.current)
+                  watchIdRef.current = null
+                  setGeoStatus(liveFix ? 'ready' : 'idle')
+                }
                 setLocation(loc)
+                setLocationSource('manual')
                 setWard(nearestW)
-                setAddress(
-                  `${WARDS.find((w) => w.id === nearestW)?.name.split('·')[1]?.trim() ?? nearestW} (${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)})`,
-                )
+                setIsGeocoding(true)
+                void reverseGeocode(loc).then((geo) => {
+                  setAddress(geo.address)
+                  setIsGeocoding(false)
+                })
               }}
               compact
             />
 
             <div className="grid gap-3 sm:grid-cols-3">
-              <input
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="Street / landmark"
-                aria-label="Street address or landmark"
-                className="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink sm:col-span-2"
-              />
+              <div className="relative sm:col-span-2">
+                <input
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="Street / landmark (auto-filled from GPS)"
+                  aria-label="Street address or landmark"
+                  className="w-full rounded-xl border border-line bg-paper px-3 py-2 pr-8 text-sm text-ink"
+                />
+                {isGeocoding && (
+                  <Loader2 className="absolute right-2.5 top-2.5 h-4 w-4 animate-spin text-brand" />
+                )}
+              </div>
               <select
                 value={ward}
                 onChange={(e) => {
-                  setWard(e.target.value)
-                  const w = WARDS.find((x) => x.id === e.target.value)
-                  if (w) setLocation(w.center)
+                  const val = e.target.value
+                  setWard(val)
+                  const w = WARDS.find((x) => x.id === val)
+                  if (w) {
+                    setLocation(w.center)
+                    setLocationSource('preset')
+                    setMapFocus(w.center)
+                  }
                 }}
                 aria-label="Ward"
                 className="rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink"
               >
+                {ward === 'LIVE-GPS' && (
+                  <option value="LIVE-GPS">Live GPS Location</option>
+                )}
                 {WARDS.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.name}

@@ -46,6 +46,8 @@ export function applySubmitReport(
     photoUrl: draft.photoUrl,
     photoCaption: draft.photoCaption,
     location: draft.location,
+    locationAccuracyM: draft.locationAccuracyM,
+    locationSource: draft.locationSource,
     address: draft.address.trim(),
     ward: draft.ward,
     bucket,

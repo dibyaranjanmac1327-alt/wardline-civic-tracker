@@ -9,8 +9,15 @@ import {
   textSimilarity,
   toBucket,
 } from './duplicates'
+import {
+  formatAccuracy,
+  latLngToWorldPx,
+  resolveWardForLocation,
+  worldPxToLatLng,
+} from './geolocation'
+import { googleDirectionsUrl, googleEmbedUrl } from './googleMaps'
 import { DEFAULT_RULES, computeSlaDueAt, getSlaSnapshot, resolveRule } from './routing'
-import { createSeedState } from './seed'
+import { WARDS, createSeedState } from './seed'
 import {
   applyDismissPair,
   applyMergeIssues,
@@ -229,5 +236,37 @@ describe('seed data, merge, split & dismissal invariants', () => {
     )
     expect(res.state.reports.length).toBe(state.reports.length + 1)
     expect(res.issue.reportIds).toContain(res.report.id)
+  })
+})
+
+describe('real-time geolocation helpers', () => {
+  it('round-trips Web Mercator tile projection accurately', () => {
+    const loc = { lat: 20.2984, lng: 85.8258 }
+    const world = latLngToWorldPx(loc, 16)
+    const back = worldPxToLatLng(world.x, world.y, 16)
+    expect(back.lat).toBeCloseTo(loc.lat, 4)
+    expect(back.lng).toBeCloseTo(loc.lng, 4)
+  })
+
+  it('classifies nearby coords into demo wards and distant coords as LIVE-GPS', () => {
+    const local = resolveWardForLocation({ lat: 20.2984, lng: 85.8258 }, WARDS)
+    expect(local.isExternal).toBe(false)
+    expect(local.wardId).toBe('W-04')
+
+    const distant = resolveWardForLocation({ lat: 28.6139, lng: 77.209 }, WARDS)
+    expect(distant.isExternal).toBe(true)
+    expect(distant.wardId).toBe('LIVE-GPS')
+    expect(formatAccuracy(18)).toBe('±18 m')
+    expect(formatAccuracy(1500)).toBe('±1.5 km')
+  })
+
+  it('builds valid Google Maps embed and directions URLs', () => {
+    expect(googleEmbedUrl(20.2984, 85.8258, 16, 'roadmap')).toContain(
+      'maps.google.com/maps?q=20.2984,85.8258&z=16&t=m&output=embed',
+    )
+    expect(googleEmbedUrl(20.2984, 85.8258, 16, 'satellite')).toContain('&t=k&')
+    expect(googleDirectionsUrl(20.2984, 85.8258)).toBe(
+      'https://www.google.com/maps/dir/?api=1&destination=20.2984,85.8258',
+    )
   })
 })

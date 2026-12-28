@@ -40,6 +40,10 @@ export interface Report {
   photoUrl: string
   photoCaption?: string
   location: GeoPoint
+  /** Reported browser GPS accuracy radius in meters when captured live. */
+  locationAccuracyM?: number
+  /** Whether the pin came from live GPS, a manual map tap, or a preset. */
+  locationSource?: 'gps' | 'manual' | 'preset'
   address: string
   ward: string
   bucket: string
@@ -164,6 +168,8 @@ export interface DraftReportInput {
   photoUrl: string
   photoCaption?: string
   location: GeoPoint
+  locationAccuracyM?: number
+  locationSource?: 'gps' | 'manual' | 'preset'
   address: string
   ward: string
   reporterName: string
