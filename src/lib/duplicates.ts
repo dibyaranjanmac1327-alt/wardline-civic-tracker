@@ -201,6 +201,25 @@ export function formatDistance(meters: number): string {
   return `${(meters / 1000).toFixed(2)} km`
 }
 
+/**
+ * Pure weighted score shared by the matching engine and UI examples.
+ * Formula: 0.54 * text + 0.38 * proximity + 0.08 * category
+ * Low-text safeguard: dampen by 0.55 when text < 0.20 and distance >= 25 m.
+ */
+export function computeWeightedScore(
+  proximity: number,
+  text: number,
+  sameCategory: boolean,
+  distanceM: number,
+  inRange = true,
+): number {
+  const categoryScore = sameCategory ? 1 : 0.15
+  const spatialGate = inRange ? 1 : 0
+  const raw = text * 0.54 + proximity * 0.38 + categoryScore * 0.08
+  const lowTextPenalty = text < 0.2 && distanceM >= 25 ? 0.55 : 1
+  return Math.round(Math.min(1, raw * spatialGate * lowTextPenalty) * 100) / 100
+}
+
 export function scoreMatch(
   input: {
     text: string
@@ -231,15 +250,8 @@ export function scoreMatch(
   const { score: text, matchedTerms } = textSimilarity(input.text, target.text)
   const categoryScore = sameCategory ? 1 : 0.15
 
-  // Weighted score: text evidence leads, proximity supports, category is a light boost.
-  // Require being reasonably close (within neighbor buckets or MAX_DUPLICATE_DISTANCE_M).
-  const spatialGate = neighborBucket || d <= MAX_DUPLICATE_DISTANCE_M ? 1 : 0
-  const raw = text * 0.54 + proximity * 0.38 + categoryScore * 0.08
-  // Prevent same-category issues with different landmarks/descriptions from
-  // looking like strong duplicates solely because they sit in the same block.
-  const lowTextPenalty = text < 0.2 && d >= 25 ? 0.55 : 1
-  const total =
-    Math.round(Math.min(1, raw * spatialGate * lowTextPenalty) * 100) / 100
+  const inRange = neighborBucket || d <= MAX_DUPLICATE_DISTANCE_M
+  const total = computeWeightedScore(proximity, text, sameCategory, d, inRange)
 
   const reasons: string[] = []
   reasons.push(`${formatDistance(d)} apart`)

@@ -9,11 +9,12 @@ export function StaffLogin({
   title?: string
   subtitle?: string
 }) {
-  const { login } = useCivicStore()
+  const { login, loginDemo } = useCivicStore()
   const [username, setUsername] = useState('staff')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [demoLoading, setDemoLoading] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -23,6 +24,16 @@ export function StaffLogin({
     setSubmitting(false)
     if (!res.ok) {
       setError(res.error || 'Invalid credentials')
+    }
+  }
+
+  const handleDemoLogin = async () => {
+    setDemoLoading(true)
+    setError('')
+    const res = await loginDemo()
+    setDemoLoading(false)
+    if (!res.ok) {
+      setError(res.error || 'Demo sign-in failed')
     }
   }
 
@@ -80,18 +91,33 @@ export function StaffLogin({
 
         <button
           type="submit"
-          disabled={submitting}
+          disabled={submitting || demoLoading}
           className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50 dark:text-[#0e1312]"
         >
           <LogIn className="h-4 w-4" />
-          {submitting ? 'Signing in…' : 'Sign in to staff desk'}
+          {submitting ? 'Signing in…' : 'Sign in as admin'}
+        </button>
+
+        <div className="relative flex items-center py-0.5">
+          <span className="h-px flex-1 bg-line" />
+          <span className="px-3 font-mono text-[10px] uppercase tracking-wider text-ink-3">
+            or preview
+          </span>
+          <span className="h-px flex-1 bg-line" />
+        </div>
+
+        <button
+          type="button"
+          disabled={submitting || demoLoading}
+          onClick={() => void handleDemoLogin()}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-brand/40 bg-brand-tint/60 px-5 py-2.5 text-sm font-semibold text-brand transition-colors hover:bg-brand-tint disabled:opacity-50"
+        >
+          {demoLoading ? 'Opening demo…' : 'Try as demo staff (sample data only)'}
         </button>
 
         <p className="rounded-xl border border-dashed border-line bg-paper px-3.5 py-2.5 font-mono text-[10px] text-ink-2">
-          Default prototype login: <strong>staff</strong> /{' '}
-          <strong>wardline-2026</strong>. Override via{' '}
-          <code>STAFF_USERNAME</code> &amp; <code>STAFF_PASSWORD</code> env vars
-          in production.
+          Demo data is stored on a shared server. Only the admin account can
+          restore sample data before a judging round.
         </p>
       </form>
     </div>

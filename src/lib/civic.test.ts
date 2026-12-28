@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  computeWeightedScore,
   distanceMeters,
   findDuplicateCandidatesForDraft,
   findDuplicatePairs,
@@ -59,6 +60,11 @@ describe('text similarity & duplicate scoring', () => {
     )
     expect(sim2.score).toBeGreaterThan(0.45)
     expect(sim2.matchedTerms).toContain('streetlight')
+  })
+
+  it('computes the documented home-page example as 63% using the shared formula', () => {
+    const score = computeWeightedScore(0.92, 0.37, true, 28)
+    expect(Math.round(score * 100)).toBe(63)
   })
 
   it('scores nearby matching reports high and far reports zero', () => {

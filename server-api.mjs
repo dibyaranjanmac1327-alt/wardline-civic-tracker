@@ -727,12 +727,16 @@ export async function handleApiRequest(req, res) {
     }
 
     /* ---- AUTH ENDPOINTS ---- */
-    if (req.method === 'GET' && pathname === '/api/auth/me') {
+      if (req.method === 'GET' && pathname === '/api/auth/me') {
       const session = getSession(req)
       if (!session) return sendJson(res, 200, { authenticated: false }), true
       return sendJson(res, 200, {
         authenticated: true,
-        user: { username: session.username, role: session.role },
+        user: {
+          username: session.username,
+          role: session.role || 'admin',
+          label: session.label || 'Municipal Admin',
+        },
       }), true
     }
 
@@ -748,14 +752,45 @@ export async function handleApiRequest(req, res) {
       }
       const token = signToken({
         username: STAFF_USERNAME,
-        role: 'Municipal Moderator',
+        role: 'admin',
+        label: 'Municipal Admin',
         exp: Date.now() + SESSION_TTL_MS,
       })
       return sendJson(
         res,
         200,
-        { authenticated: true, user: { username: STAFF_USERNAME, role: 'Municipal Moderator' } },
+        {
+          authenticated: true,
+          user: {
+            username: STAFF_USERNAME,
+            role: 'admin',
+            label: 'Municipal Admin',
+          },
+        },
         { 'set-cookie': makeCookieHeader(token, SESSION_TTL_MS / 1000, isHttpsRequest(req)) },
+      ), true
+    }
+
+    if (req.method === 'POST' && pathname === '/api/auth/demo') {
+      const demoTtlSec = 2 * 3600
+      const token = signToken({
+        username: 'demo-staff',
+        role: 'demo',
+        label: 'Demo Staff (sample data)',
+        exp: Date.now() + demoTtlSec * 1000,
+      })
+      return sendJson(
+        res,
+        200,
+        {
+          authenticated: true,
+          user: {
+            username: 'demo-staff',
+            role: 'demo',
+            label: 'Demo Staff (sample data)',
+          },
+        },
+        { 'set-cookie': makeCookieHeader(token, demoTtlSec, isHttpsRequest(req)) },
       ), true
     }
 
@@ -976,6 +1011,9 @@ export async function handleApiRequest(req, res) {
       }
 
       if (req.method === 'POST' && pathname === '/api/staff/reset') {
+        if (session.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Only full admin staff can restore sample data.' }), true
+        }
         const fresh = createSeedState()
         saveDb(fresh)
         return sendJson(res, 200, { state: fresh, duplicatePairs: findDuplicatePairs(fresh) }), true

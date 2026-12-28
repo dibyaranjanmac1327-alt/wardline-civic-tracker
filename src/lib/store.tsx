@@ -558,14 +558,17 @@ export interface LookupResult {
 
 export interface AuthState {
   checked: boolean
+  timedOut: boolean
   authenticated: boolean
-  user: { username: string; role: string } | null
+  user: { username: string; role: string; label?: string } | null
 }
 
 /* ---------------- React Context backed by shared server API ---------------- */
 
 interface CivicContextValue {
   publicSummary: PublicSummary | null
+  publicLoading: boolean
+  pendingReviewCount: number
   state: CivicState
   duplicatePairs: DuplicatePair[]
   reportsById: Map<string, Report>
@@ -574,6 +577,7 @@ interface CivicContextValue {
   apiError: string | null
   refreshPublic: () => Promise<void>
   refreshStaff: () => Promise<void>
+  retryAuth: () => void
   checkDuplicates: (draft: {
     title: string
     description: string
@@ -586,6 +590,7 @@ interface CivicContextValue {
   ) => Promise<SubmitResult>
   lookupReport: (code: string) => Promise<LookupResult | null>
   login: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>
+  loginDemo: () => Promise<{ ok: boolean; error?: string }>
   logout: () => Promise<void>
   mergeIssues: (targetId: string, sourceId: string, reason?: string) => Promise<void>
   splitReport: (
@@ -611,17 +616,19 @@ interface CivicContextValue {
     patch: Partial<Omit<DepartmentRule, 'category'>>,
   ) => Promise<void>
   reapplyRulesToOpen: () => Promise<void>
-  resetDemo: () => Promise<void>
+  resetDemo: () => Promise<{ ok: boolean; error?: string }>
 }
 
 const CivicContext = createContext<CivicContextValue | null>(null)
 
 export function CivicStoreProvider({ children }: { children: ReactNode }) {
   const [publicSummary, setPublicSummary] = useState<PublicSummary | null>(null)
+  const [publicLoading, setPublicLoading] = useState(true)
   const [state, setState] = useState<CivicState>(() => createSeedState())
   const [duplicatePairs, setDuplicatePairs] = useState<DuplicatePair[]>([])
   const [auth, setAuth] = useState<AuthState>({
     checked: false,
+    timedOut: false,
     authenticated: false,
     user: null,
   })
@@ -637,6 +644,8 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
       setApiError(null)
     } catch {
       /* offline or SSR */
+    } finally {
+      setPublicLoading(false)
     }
   }, [])
 
@@ -645,7 +654,7 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
     try {
       const res = await fetch('/api/staff/state', { credentials: 'same-origin' })
       if (res.status === 401) {
-        setAuth({ checked: true, authenticated: false, user: null })
+        setAuth({ checked: true, timedOut: false, authenticated: false, user: null })
         return
       }
       if (!res.ok) return
@@ -661,32 +670,54 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const checkSession = useCallback(async () => {
+    setAuth({ checked: false, timedOut: false, authenticated: false, user: null })
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 8000)
+    try {
+      const res = await fetch('/api/auth/me', {
+        credentials: 'same-origin',
+        signal: controller.signal,
+      })
+      clearTimeout(timer)
+      if (!res.ok) {
+        setAuth({ checked: true, timedOut: false, authenticated: false, user: null })
+        return
+      }
+      const data = (await res.json()) as {
+        authenticated: boolean
+        user?: { username: string; role: string; label?: string }
+      }
+      setAuth({
+        checked: true,
+        timedOut: false,
+        authenticated: data.authenticated,
+        user: data.user ?? null,
+      })
+      if (data.authenticated) {
+        await refreshStaff()
+      }
+    } catch (err) {
+      clearTimeout(timer)
+      const isTimeout = err instanceof Error && err.name === 'AbortError'
+      setAuth({
+        checked: true,
+        timedOut: isTimeout || true,
+        authenticated: false,
+        user: null,
+      })
+    }
+  }, [refreshStaff])
+
   useEffect(() => {
     void refreshPublic()
-    void (async () => {
-      try {
-        const res = await fetch('/api/auth/me', { credentials: 'same-origin' })
-        if (!res.ok) {
-          setAuth({ checked: true, authenticated: false, user: null })
-          return
-        }
-        const data = (await res.json()) as {
-          authenticated: boolean
-          user?: { username: string; role: string }
-        }
-        setAuth({
-          checked: true,
-          authenticated: data.authenticated,
-          user: data.user ?? null,
-        })
-        if (data.authenticated) {
-          await refreshStaff()
-        }
-      } catch {
-        setAuth({ checked: true, authenticated: false, user: null })
-      }
-    })()
-  }, [refreshPublic, refreshStaff])
+    void checkSession()
+  }, [refreshPublic, checkSession])
+
+  // Single canonical pending-review count shared by header, home page, and staff desk.
+  const pendingReviewCount = auth.authenticated
+    ? duplicatePairs.length
+    : (publicSummary?.stats.pendingReviewCount ?? 0)
 
   // Compute safe fallback pairs only when authenticated staff view hasn't received server pairs
   const reportsById = useMemo(
@@ -706,6 +737,8 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
   const value = useMemo<CivicContextValue>(
     () => ({
       publicSummary,
+      publicLoading,
+      pendingReviewCount,
       state,
       duplicatePairs: auth.authenticated
         ? duplicatePairs
@@ -720,6 +753,10 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
       apiError,
       refreshPublic,
       refreshStaff,
+      retryAuth: () => {
+        void refreshPublic()
+        void checkSession()
+      },
       checkDuplicates: async (draft) => {
         const res = await fetch('/api/public/duplicates', {
           method: 'POST',
@@ -771,6 +808,29 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
         }
         setAuth({
           checked: true,
+          timedOut: false,
+          authenticated: true,
+          user: data.user ?? null,
+        })
+        await refreshStaff()
+        return { ok: true }
+      },
+      loginDemo: async () => {
+        const res = await fetch('/api/auth/demo', {
+          method: 'POST',
+          credentials: 'same-origin',
+        })
+        const data = (await res.json().catch(() => ({}))) as {
+          authenticated?: boolean
+          user?: { username: string; role: string; label?: string }
+          error?: string
+        }
+        if (!res.ok || !data.authenticated) {
+          return { ok: false, error: data.error || 'Demo sign-in failed' }
+        }
+        setAuth({
+          checked: true,
+          timedOut: false,
           authenticated: true,
           user: data.user ?? null,
         })
@@ -782,7 +842,12 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
           method: 'POST',
           credentials: 'same-origin',
         })
-        setAuth({ checked: true, authenticated: false, user: null })
+        setAuth({
+          checked: true,
+          timedOut: false,
+          authenticated: false,
+          user: null,
+        })
       },
       mergeIssues: async (targetId, sourceId, reason) => {
         const res = await fetch('/api/staff/merge', {
@@ -863,11 +928,18 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
           method: 'POST',
           credentials: 'same-origin',
         })
-        if (res.ok) applyStaffResponse(await res.json())
+        if (!res.ok) {
+          const err = (await res.json().catch(() => ({}))) as { error?: string }
+          return { ok: false, error: err.error || 'Reset not allowed' }
+        }
+        applyStaffResponse(await res.json())
+        return { ok: true }
       },
     }),
     [
       publicSummary,
+      publicLoading,
+      pendingReviewCount,
       state,
       duplicatePairs,
       reportsById,
@@ -876,6 +948,7 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
       apiError,
       refreshPublic,
       refreshStaff,
+      checkSession,
       applyStaffResponse,
     ],
   )

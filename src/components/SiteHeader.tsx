@@ -6,14 +6,11 @@ import { Wordmark } from './Brand'
 
 export function SiteHeader() {
   const { theme, toggle } = useTheme()
-  const { publicSummary, duplicatePairs, auth } = useCivicStore()
-  const queueCount = auth.authenticated
-    ? duplicatePairs.length
-    : (publicSummary?.stats.pendingReviewCount ?? duplicatePairs.length)
+  const { pendingReviewCount } = useCivicStore()
 
   const nav = [
     { to: '/report', label: 'Report issue' },
-    { to: '/staff', label: 'Staff desk', badge: queueCount },
+    { to: '/staff', label: 'Staff desk', badge: pendingReviewCount },
     { to: '/rules', label: 'How & SLA rules' },
   ] as const
 

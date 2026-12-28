@@ -12,6 +12,7 @@ export const Route = createFileRoute('/rules')({ component: RulesPage })
 function RulesPage() {
   const {
     publicSummary,
+    publicLoading,
     state,
     auth,
     updateRule,
@@ -219,64 +220,71 @@ function RulesPage() {
           </p>
           <h2 className="mt-1 font-display text-2xl">SLA snapshot by ward</h2>
           <div className="mt-4 space-y-3">
-            {[
-              ...WARDS,
-              ...(issues.some((i) => i.ward === 'LIVE-GPS')
-                ? [
-                    {
-                      id: 'LIVE-GPS',
-                      name: 'Live GPS Reports',
-                      zone: 'External',
-                      officer: 'Nearest Municipal Desk',
-                      center: { lat: 0, lng: 0 },
-                    },
-                  ]
-                : []),
-            ].map((w) => {
-              const wardIssues = issues.filter((i) => i.ward === w.id)
-              const overdue = wardIssues.filter(
-                (i) => getSlaSnapshot(i).state === 'overdue',
-              ).length
-              const reports = wardIssues.reduce(
-                (acc, i) => acc + i.reportIds.length,
-                0,
-              )
-              const onTrack =
-                wardIssues.length === 0
-                  ? 100
-                  : Math.round(
+            {publicLoading && !auth.authenticated ? (
+              <p className="rounded-xl border border-line bg-paper p-4 text-xs text-ink-2">
+                Loading…
+              </p>
+            ) : (
+              [
+                ...WARDS,
+                ...(issues.some((i) => i.ward === 'LIVE-GPS')
+                  ? [
+                      {
+                        id: 'LIVE-GPS',
+                        name: 'Live GPS Reports',
+                        zone: 'External',
+                        officer: 'Nearest Municipal Desk',
+                        center: { lat: 0, lng: 0 },
+                      },
+                    ]
+                  : []),
+              ].map((w) => {
+                const wardIssues = issues.filter((i) => i.ward === w.id)
+                const overdue = wardIssues.filter(
+                  (i) => getSlaSnapshot(i).state === 'overdue',
+                ).length
+                const reports = wardIssues.reduce(
+                  (acc, i) => acc + i.reportIds.length,
+                  0,
+                )
+                const hasIssues = wardIssues.length > 0
+                const onTrack = hasIssues
+                  ? Math.round(
                       ((wardIssues.length - overdue) / wardIssues.length) * 100,
                     )
-              return (
-                <div
-                  key={w.id}
-                  className="rounded-xl border border-line bg-paper p-3"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-ink">{w.name}</span>
-                    <span className="font-mono text-[11px] font-semibold text-brand">
-                      {onTrack}% on-track
-                    </span>
+                  : null
+                return (
+                  <div
+                    key={w.id}
+                    className="rounded-xl border border-line bg-paper p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-ink">{w.name}</span>
+                      <span className="font-mono text-[11px] font-semibold text-brand">
+                        {onTrack != null ? `${onTrack}% on-track` : '—'}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-paper-2">
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${onTrack ?? 0}%`,
+                          background:
+                            overdue > 0
+                              ? 'var(--status-warning)'
+                              : 'var(--status-good)',
+                        }}
+                      />
+                    </div>
+                    <p className="mt-1.5 font-mono text-[10px] text-ink-3">
+                      {hasIssues
+                        ? `${w.officer} · ${wardIssues.length} issue${wardIssues.length === 1 ? '' : 's'} (${reports} report${reports === 1 ? '' : 's'})${overdue > 0 ? ` · ${overdue} overdue` : ''}`
+                        : `${w.officer} · —`}
+                    </p>
                   </div>
-                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-paper-2">
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${onTrack}%`,
-                        background:
-                          overdue > 0
-                            ? 'var(--status-warning)'
-                            : 'var(--status-good)',
-                      }}
-                    />
-                  </div>
-                  <p className="mt-1.5 font-mono text-[10px] text-ink-3">
-                    {w.officer} · {wardIssues.length} issues ({reports} reports)
-                    {overdue > 0 ? ` · ${overdue} overdue` : ''}
-                  </p>
-                </div>
-              )
-            })}
+                )
+              })
+            )}
           </div>
         </section>
       </div>

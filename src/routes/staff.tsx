@@ -83,8 +83,10 @@ function StaffPage() {
   const {
     state,
     duplicatePairs,
+    pendingReviewCount,
     reportsById,
     auth,
+    retryAuth,
     logout,
     mergeIssues,
     splitReport,
@@ -229,9 +231,33 @@ function StaffPage() {
     )
   }
 
+  if (auth.timedOut && !auth.authenticated) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-16">
+        <div className="space-y-4 rounded-2xl border border-line bg-card p-7 text-center">
+          <h1 className="font-display text-2xl text-ink">Couldn’t connect</h1>
+          <p className="text-sm text-ink-2">
+            The server did not respond within 8 seconds. Check that the backend
+            is running and try again.
+          </p>
+          <button
+            type="button"
+            onClick={retryAuth}
+            className="inline-flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-white dark:text-[#0e1312]"
+          >
+            <RotateCcw className="h-4 w-4" />
+            Retry
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   if (!auth.authenticated) {
     return <StaffLogin />
   }
+
+  const isAdmin = auth.user?.role === 'admin'
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
@@ -251,20 +277,29 @@ function StaffPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-full border border-line bg-card px-3 py-1.5 font-mono text-[11px] text-ink-2">
-            Signed in: <strong className="text-ink">{auth.user?.username}</strong>
+            Signed in:{' '}
+            <strong className="text-ink">
+              {auth.user?.label || auth.user?.username}
+            </strong>
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              void resetDemo().then(() =>
-                show('Reset shared server data to initial state.'),
-              )
-            }}
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-4 py-2 text-xs font-semibold text-ink-2 transition-colors hover:border-brand hover:text-brand"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Reset data
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                void resetDemo().then((res) =>
+                  show(
+                    res.ok
+                      ? 'Sample data restored on the shared server.'
+                      : res.error || 'Could not restore sample data.',
+                  ),
+                )
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-4 py-2 text-xs font-semibold text-ink-2 transition-colors hover:border-brand hover:text-brand"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Restore sample data
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void logout()}
@@ -275,6 +310,14 @@ function StaffPage() {
           </button>
         </div>
       </div>
+
+      {!isAdmin && (
+        <p className="mt-4 rounded-xl border border-accent/40 bg-accent-tint/50 px-4 py-2.5 text-xs text-ink">
+          You’re viewing <strong>Demo staff mode (sample data only)</strong>.
+          You can test merge, split, and moderation freely; only an admin login
+          can restore the shared dataset.
+        </p>
+      )}
 
       {/* KPI Strip */}
       <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -307,7 +350,7 @@ function StaffPage() {
             { id: 'issues', label: `Issues (${state.issues.length})` },
             {
               id: 'moderation',
-              label: `Moderation queue (${duplicatePairs.length} awaiting review)`,
+              label: `Moderation queue (${pendingReviewCount} awaiting review)`,
             },
             { id: 'map', label: 'Ward map & SLA' },
           ] as const

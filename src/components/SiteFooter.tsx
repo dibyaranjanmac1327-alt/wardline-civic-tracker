@@ -23,8 +23,8 @@ export function SiteFooter() {
           </div>
         </dl>
         <p className="text-xs leading-relaxed">
-          Reports are saved on the server so residents and municipal staff see
-          the same live queue across devices. Resident names and contact info
+          Demo data is stored on a shared server. Residents and municipal staff
+          see the same live queue across devices, while names and contact info
           stay hidden from public pages.
         </p>
       </div>
