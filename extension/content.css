@@ -1,0 +1,82 @@
+#wardline-maps-widget {
+  position: fixed;
+  right: 16px;
+  bottom: 84px;
+  z-index: 2147483000;
+  width: 290px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background: #fdfcf9;
+  color: #141c1a;
+  border: 1px solid #d7d2c4;
+  border-radius: 14px;
+  box-shadow: 0 14px 36px rgba(13, 92, 77, 0.24);
+  overflow: hidden;
+}
+#wardline-maps-widget.wl-collapsed .wl-body {
+  display: none;
+}
+#wardline-maps-widget .wl-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  background: #0d5c4d;
+  color: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+#wardline-maps-widget .wl-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #d97706;
+  color: #fff;
+}
+#wardline-maps-widget .wl-badge.wl-clear {
+  background: #0f9d58;
+}
+#wardline-maps-widget .wl-body {
+  padding: 10px 12px;
+  max-height: 230px;
+  overflow-y: auto;
+  font-size: 11px;
+}
+#wardline-maps-widget .wl-item {
+  border: 1px solid #eae7dd;
+  background: #f5f4ee;
+  border-radius: 9px;
+  padding: 7px 9px;
+  margin-bottom: 6px;
+}
+#wardline-maps-widget .wl-item strong {
+  display: block;
+  font-size: 11px;
+  color: #141c1a;
+}
+#wardline-maps-widget .wl-item span {
+  display: block;
+  color: #4b5955;
+  margin-top: 2px;
+}
+#wardline-maps-widget .wl-item a {
+  display: inline-block;
+  margin-top: 4px;
+  color: #0d5c4d;
+  font-weight: 600;
+  text-decoration: none;
+}
+#wardline-maps-widget .wl-ftr {
+  margin-top: 4px;
+  font-size: 10px;
+  color: #768480;
+  display: flex;
+  justify-content: space-between;
+}
+#wardline-maps-widget .wl-ftr a {
+  color: #0d5c4d;
+  font-weight: 600;
+  text-decoration: none;
+}

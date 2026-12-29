@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wardline Road Safety</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="hdr">
+      <div>
+        <div class="brand">Wardline</div>
+        <div class="sub">Verified Road Safety</div>
+      </div>
+      <span id="status-pill" class="pill">Live</span>
+    </header>
+
+    <div class="controls">
+      <label class="toggle">
+        <input id="rainy" type="checkbox" />
+        <span>Rainy day</span>
+      </label>
+      <label class="toggle">
+        <input id="night" type="checkbox" />
+        <span>Night driving</span>
+      </label>
+    </div>
+
+    <div class="server-row">
+      <select id="server-select" aria-label="Wardline server">
+        <option value="https://civic-tracker.fly.dev">Live (civic-tracker.fly.dev)</option>
+        <option value="http://localhost:3000">Local (localhost:3000)</option>
+      </select>
+      <button id="refresh-btn" type="button">Refresh</button>
+    </div>
+
+    <div id="meta" class="meta">Loading verified road hazards…</div>
+    <ul id="list" class="list"></ul>
+
+    <footer class="ftr">
+      <a id="open-site" href="https://civic-tracker.fly.dev/safety" target="_blank" rel="noreferrer">
+        Open full Road Safety Map
+      </a>
+    </footer>
+    <script src="popup.js"></script>
+  </body>
+</html>

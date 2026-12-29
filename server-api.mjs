@@ -20,6 +20,7 @@ const DB_PATH = resolve(
 )
 const SESSION_COOKIE = 'wardline_session'
 const SESSION_TTL_MS = 12 * 3_600_000
+const REMEMBER_TTL_MS = 30 * 24 * 3_600_000
 
 const STAFF_USERNAME = (process.env.STAFF_USERNAME || 'staff').trim()
 const STAFF_PASSWORD = process.env.STAFF_PASSWORD || 'wardline-2026'
@@ -27,6 +28,35 @@ const PASSWORD_SALT = randomBytes(16).toString('hex')
 const PASSWORD_HASH = scryptSync(STAFF_PASSWORD, PASSWORD_SALT, 32)
 const SESSION_SECRET =
   process.env.SESSION_SECRET || randomBytes(32).toString('hex')
+
+function hashPassword(password) {
+  const salt = randomBytes(16).toString('hex')
+  const hash = scryptSync(String(password), salt, 32).toString('hex')
+  return { salt, hash }
+}
+
+function verifyPassword(password, salt, expectedHex) {
+  if (!salt || !expectedHex) return false
+  const actual = scryptSync(String(password), salt, 32)
+  const expected = Buffer.from(expectedHex, 'hex')
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
+
+function publicUser(u) {
+  return {
+    id: u.id,
+    username: u.email,
+    email: u.email,
+    name: u.name,
+    role: u.role,
+    label:
+      u.role === 'admin'
+        ? `${u.name} (Admin)`
+        : u.role === 'staff'
+          ? `${u.name} (Staff)`
+          : u.name,
+  }
+}
 
 /* ---------------- Offline SVG sample photos ---------------- */
 
@@ -319,30 +349,48 @@ function createSeedState(nowMs = Date.now()) {
   }
 
   const issues = [
-    mk('ISS-101', 'Deep pothole near Metro Gate 2 crossing', 'pothole', 'Roads & Highways', 'high', 'in_progress', 'Rapid Patch Crew A', ['RPT-1001', 'RPT-1002', 'RPT-1003'], 24, 19, [
-      { id: 'EV-1', at: ago(19), actor: 'Resident', kind: 'report_created', message: 'Report RPT-1001 filed with photo at Metro Gate 2.' },
-      { id: 'EV-2', at: ago(19), actor: 'Rule Engine', kind: 'routed', message: 'Auto-routed to Roads & Highways (24h SLA, High priority).' },
-      { id: 'EV-3', at: ago(14), actor: 'Meera Nair', kind: 'merged', message: 'Merged RPT-1002 (18 m apart). Kept earliest SLA from RPT-1001.' },
-      { id: 'EV-4', at: ago(6), actor: 'Resident', kind: 'attached', message: 'Resident confirmed match and added RPT-1003 to ISS-101.' },
-      { id: 'EV-5', at: ago(3), actor: 'Rapid Patch Crew A', kind: 'status', message: 'Status changed to In progress. Cold-mix patch en route.' },
-    ]),
+    {
+      ...mk('ISS-101', 'Deep pothole near Metro Gate 2 crossing', 'pothole', 'Roads & Highways', 'high', 'in_progress', 'Rapid Patch Crew A', ['RPT-1001', 'RPT-1002', 'RPT-1003'], 24, 19, [
+        { id: 'EV-1', at: ago(19), actor: 'Resident', kind: 'report_created', message: 'Report RPT-1001 filed with photo at Metro Gate 2.' },
+        { id: 'EV-2', at: ago(19), actor: 'Rule Engine', kind: 'routed', message: 'Auto-routed to Roads & Highways (24h SLA, High priority).' },
+        { id: 'EV-3', at: ago(14), actor: 'Meera Nair', kind: 'merged', message: 'Merged RPT-1002 (18 m apart). Kept earliest SLA from RPT-1001.' },
+        { id: 'EV-4', at: ago(6), actor: 'Resident', kind: 'attached', message: 'Resident confirmed match and added RPT-1003 to ISS-101.' },
+        { id: 'EV-5', at: ago(3), actor: 'Rapid Patch Crew A', kind: 'status', message: 'Status changed to In progress. Cold-mix patch en route.' },
+      ]),
+      verified: true,
+      verifiedAt: ago(12),
+      verifiedBy: 'Meera Nair',
+      drivingAdvice: 'Large pothole near Metro Gate 2. Avoid during rain when water fills the crater.',
+    },
     mk('ISS-102', 'Large pothole at Unit 2 Market Circle bus stop', 'pothole', 'Roads & Highways', 'high', 'open', 'Rapid Patch Crew A', ['RPT-1004'], 24, 11, [
       { id: 'EV-6', at: ago(11), actor: 'Resident', kind: 'report_created', message: 'Report RPT-1004 filed with photo at Market Circle.' },
       { id: 'EV-7', at: ago(11), actor: 'Rule Engine', kind: 'routed', message: 'Auto-routed to Roads & Highways (24h SLA).' },
     ]),
-    mk('ISS-103', 'Streetlight pole #18 completely dark at Lakeview', 'streetlight', 'Electrical & Lighting', 'medium', 'assigned', 'Night Lighting Squad', ['RPT-1005'], 18, 16, [
-      { id: 'EV-8', at: ago(16), actor: 'Resident', kind: 'report_created', message: 'Report RPT-1005 filed for Pole #18 outage.' },
-      { id: 'EV-9', at: ago(15.5), actor: 'Arjun Patnaik', kind: 'assigned', message: 'Assigned to Night Lighting Squad (18h SLA).' },
-    ]),
+    {
+      ...mk('ISS-103', 'Streetlight pole #18 completely dark at Lakeview', 'streetlight', 'Electrical & Lighting', 'medium', 'assigned', 'Night Lighting Squad', ['RPT-1005'], 18, 16, [
+        { id: 'EV-8', at: ago(16), actor: 'Resident', kind: 'report_created', message: 'Report RPT-1005 filed for Pole #18 outage.' },
+        { id: 'EV-9', at: ago(15.5), actor: 'Arjun Patnaik', kind: 'assigned', message: 'Assigned to Night Lighting Squad (18h SLA).' },
+      ]),
+      verified: true,
+      verifiedAt: ago(14),
+      verifiedBy: 'Arjun Patnaik',
+      drivingAdvice: 'No street lights near Lakeview Park. Drivers with weak headlights should travel cautiously at night.',
+    },
     mk('ISS-104', 'Broken park lane lamp flickering and off', 'streetlight', 'Electrical & Lighting', 'medium', 'open', 'Night Lighting Squad', ['RPT-1006'], 18, 9, [
       { id: 'EV-10', at: ago(9), actor: 'Resident', kind: 'report_created', message: 'Report RPT-1006 filed near walking track gate.' },
       { id: 'EV-11', at: ago(9), actor: 'Rule Engine', kind: 'routed', message: 'Auto-routed to Electrical & Lighting (18h SLA).' },
     ]),
-    mk('ISS-105', 'Burst water pipe flooding Station Square auto stand', 'water', 'Water Supply Board', 'critical', 'assigned', 'Emergency Valve Team', ['RPT-1007'], 8, 10.5, [
-      { id: 'EV-12', at: ago(10.5), actor: 'Resident', kind: 'report_created', message: 'Report RPT-1007 filed for active water pipe leak.' },
-      { id: 'EV-13', at: ago(10.5), actor: 'Rule Engine', kind: 'routed', message: 'Auto-routed to Water Supply Board (8h SLA, Critical).' },
-      { id: 'EV-14', at: ago(2), actor: 'Priya Mohanty', kind: 'note', message: 'Escalated to ward commissioner — SLA deadline exceeded.' },
-    ]),
+    {
+      ...mk('ISS-105', 'Burst water pipe flooding Station Square auto stand', 'water', 'Water Supply Board', 'critical', 'assigned', 'Emergency Valve Team', ['RPT-1007'], 8, 10.5, [
+        { id: 'EV-12', at: ago(10.5), actor: 'Resident', kind: 'report_created', message: 'Report RPT-1007 filed for active water pipe leak.' },
+        { id: 'EV-13', at: ago(10.5), actor: 'Rule Engine', kind: 'routed', message: 'Auto-routed to Water Supply Board (8h SLA, Critical).' },
+        { id: 'EV-14', at: ago(2), actor: 'Priya Mohanty', kind: 'note', message: 'Escalated to ward commissioner — SLA deadline exceeded.' },
+      ]),
+      verified: true,
+      verifiedAt: ago(8),
+      verifiedBy: 'Priya Mohanty',
+      drivingAdvice: 'Heavy waterlogging across Station Square entrance. Avoid this stretch until pipe repair completes.',
+    },
     mk('ISS-106', 'Waterlogging flooding outside Station Square stand', 'drainage', 'Stormwater & Drainage', 'high', 'open', 'Desilting Unit 2', ['RPT-1008'], 24, 4, [
       { id: 'EV-15', at: ago(4), actor: 'Resident', kind: 'report_created', message: 'Report RPT-1008 filed as Drainage waterlogging.' },
       { id: 'EV-16', at: ago(4), actor: 'Rule Engine', kind: 'routed', message: 'Auto-routed to Stormwater & Drainage (24h SLA).' },
@@ -374,7 +422,53 @@ function createSeedState(nowMs = Date.now()) {
     decisions: [
       { id: 'DEC-1', at: ago(14), kind: 'merge', actor: 'Meera Nair', summary: 'Merged ISS-101B (RPT-1002) into ISS-101 · Metro Gate 2 pothole', targetIssueId: 'ISS-101', reportId: 'RPT-1002' },
     ],
-    seq: { report: 1013, issue: 111, event: 26 },
+    users: [],
+    seq: { report: 1013, issue: 111, event: 26, user: 1 },
+  }
+}
+
+function defaultDrivingAdvice(category) {
+  switch (category) {
+    case 'pothole':
+      return 'Deep road damage. Slow down; avoid this lane during rain when water hides the pothole.'
+    case 'water':
+      return 'Active water leak flooding the road. Low-clearance vehicles should avoid if possible.'
+    case 'drainage':
+      return 'Blocked drain with waterlogging risk. Expect standing water, especially during rain.'
+    case 'streetlight':
+      return 'Streetlights are out. Drive cautiously at night — vehicles with weak headlights should slow down.'
+    case 'garbage':
+      return 'Roadside waste obstructing part of the lane. Watch for narrow clearance and pedestrians.'
+    case 'sidewalk':
+      return 'Damaged footpath nearby. Drive cautiously as pedestrians may walk on the road edge.'
+    default:
+      return 'Verified civic hazard ahead. Proceed with caution.'
+  }
+}
+
+function toPublicHazard(issue) {
+  const rainRisk = ['pothole', 'water', 'drainage'].includes(issue.category)
+  const nightRisk = issue.category === 'streetlight' || issue.category === 'pothole'
+  const baseSeverity =
+    issue.category === 'water' || issue.priority === 'critical'
+      ? 'avoid'
+      : 'caution'
+  return {
+    id: issue.id,
+    title: issue.title,
+    category: issue.category,
+    address: issue.address,
+    ward: issue.ward,
+    location: issue.location,
+    status: issue.status,
+    department: issue.department,
+    reportCount: issue.reportIds.length,
+    verifiedAt: issue.verifiedAt || issue.openedAt,
+    drivingAdvice: issue.drivingAdvice || defaultDrivingAdvice(issue.category),
+    rainRisk,
+    nightRisk,
+    baseSeverity,
+    googleMapsUrl: `https://www.google.com/maps?q=${issue.location.lat},${issue.location.lng}`,
   }
 }
 
@@ -388,6 +482,9 @@ function loadDb() {
     if (existsSync(DB_PATH)) {
       const parsed = JSON.parse(readFileSync(DB_PATH, 'utf8'))
       if (parsed && Array.isArray(parsed.issues) && Array.isArray(parsed.reports)) {
+        if (!Array.isArray(parsed.users)) parsed.users = []
+        if (!parsed.seq) parsed.seq = { report: 1013, issue: 111, event: 26, user: 1 }
+        if (typeof parsed.seq.user !== 'number') parsed.seq.user = parsed.users.length + 1
         cache = parsed
         return cache
       }
@@ -537,6 +634,60 @@ export async function handleApiRequest(req, res) {
     const db = loadDb()
     const reportsById = new Map(db.reports.map((r) => [r.id, r]))
 
+    /* ---- PUBLIC ROAD SAFETY HAZARDS FEED (CORS-open for Chrome Extension & Google Maps overlays) ---- */
+    if (pathname === '/api/public/hazards') {
+      const corsHeaders = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET, OPTIONS',
+        'access-control-allow-headers': 'content-type',
+      }
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, corsHeaders)
+        res.end()
+        return true
+      }
+      if (req.method === 'GET') {
+        const latParam = url.searchParams.get('lat')
+        const lngParam = url.searchParams.get('lng')
+        const radiusKm = Number(url.searchParams.get('radiusKm') || '0')
+        const origin =
+          latParam && lngParam && Number.isFinite(Number(latParam)) && Number.isFinite(Number(lngParam))
+            ? { lat: Number(latParam), lng: Number(lngParam) }
+            : null
+
+        let activeHazards = db.issues
+          .filter(
+            (i) =>
+              i.verified === true &&
+              i.status !== 'resolved' &&
+              i.status !== 'closed',
+          )
+          .map(toPublicHazard)
+
+        if (origin && radiusKm > 0) {
+          activeHazards = activeHazards.filter(
+            (h) => distanceMeters(origin, h.location) <= radiusKm * 1000,
+          )
+        }
+
+        const resolvedCount = db.issues.filter(
+          (i) => i.status === 'resolved' || i.status === 'closed',
+        ).length
+
+        return sendJson(
+          res,
+          200,
+          {
+            updatedAt: new Date().toISOString(),
+            totalVerifiedActive: activeHazards.length,
+            resolvedCount,
+            hazards: activeHazards,
+          },
+          corsHeaders,
+        ), true
+      }
+    }
+
     /* ---- PUBLIC ENDPOINTS (NO PII) ---- */
     if (req.method === 'GET' && pathname === '/api/public/summary') {
       const pairs = findDuplicatePairs(db)
@@ -610,6 +761,7 @@ export async function handleApiRequest(req, res) {
       const reportId = `RPT-${db.seq.report}`
       const category = String(body.category || 'other')
       const bucket = toBucket(location.lat, location.lng)
+      const session = getSession(req)
       const report = {
         id: reportId,
         title,
@@ -623,8 +775,15 @@ export async function handleApiRequest(req, res) {
         address: String(body.address || '').trim() || 'Shared location pin',
         ward: String(body.ward || 'LIVE-GPS'),
         bucket,
-        reporterName: String(body.reporterName || '').trim() || 'Anonymous Resident',
-        reporterContact: String(body.reporterContact || '').trim() || 'hidden',
+        reporterName:
+          String(body.reporterName || '').trim() ||
+          session?.name ||
+          'Anonymous Resident',
+        reporterContact:
+          String(body.reporterContact || '').trim() ||
+          session?.email ||
+          'hidden',
+        ...(session?.userId ? { reporterUserId: session.userId } : {}),
         createdAt: nowIso,
       }
 
@@ -726,49 +885,219 @@ export async function handleApiRequest(req, res) {
       }), true
     }
 
-    /* ---- AUTH ENDPOINTS ---- */
-      if (req.method === 'GET' && pathname === '/api/auth/me') {
+    /* ---- AUTH & ACCOUNT ENDPOINTS ---- */
+    if (req.method === 'GET' && pathname === '/api/auth/me') {
       const session = getSession(req)
       if (!session) return sendJson(res, 200, { authenticated: false }), true
       return sendJson(res, 200, {
         authenticated: true,
         user: {
+          id: session.userId || null,
           username: session.username,
+          email: session.email || session.username,
+          name: session.name || session.username,
           role: session.role || 'admin',
           label: session.label || 'Municipal Admin',
         },
       }), true
     }
 
+    if (req.method === 'POST' && pathname === '/api/auth/register') {
+      const body = await readJsonBody(req)
+      const name = String(body.name || '').trim()
+      const email = String(body.email || '').trim().toLowerCase()
+      const password = String(body.password || '')
+      const role = body.role === 'staff' ? 'staff' : 'resident'
+      const remember = Boolean(body.remember)
+
+      if (name.length < 2) {
+        return sendJson(res, 400, { error: 'Please enter your name (at least 2 characters).' }), true
+      }
+      if (email.length < 3) {
+        return sendJson(res, 400, { error: 'Please enter a valid email or username.' }), true
+      }
+      if (password.length < 6) {
+        return sendJson(res, 400, { error: 'Password must be at least 6 characters long.' }), true
+      }
+      if (email === STAFF_USERNAME.toLowerCase() || email === 'demo-staff') {
+        return sendJson(res, 409, { error: 'That username is reserved. Please choose another.' }), true
+      }
+      if (db.users.some((u) => u.email === email)) {
+        return sendJson(res, 409, { error: 'An account with this email/username already exists.' }), true
+      }
+
+      const { salt, hash } = hashPassword(password)
+      const user = {
+        id: `USR-${db.seq.user}`,
+        name,
+        email,
+        role,
+        passwordSalt: salt,
+        passwordHash: hash,
+        createdAt: new Date().toISOString(),
+      }
+      saveDb({
+        ...db,
+        users: [...db.users, user],
+        seq: { ...db.seq, user: db.seq.user + 1 },
+      })
+
+      const ttlMs = remember ? REMEMBER_TTL_MS : SESSION_TTL_MS
+      const userPayload = publicUser(user)
+      const token = signToken({
+        userId: user.id,
+        username: user.email,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        label: userPayload.label,
+        exp: Date.now() + ttlMs,
+      })
+      return sendJson(
+        res,
+        201,
+        { authenticated: true, user: userPayload },
+        { 'set-cookie': makeCookieHeader(token, ttlMs / 1000, isHttpsRequest(req)) },
+      ), true
+    }
+
     if (req.method === 'POST' && pathname === '/api/auth/login') {
       const body = await readJsonBody(req)
-      const user = String(body.username || '').trim()
+      const rawUser = String(body.username || body.email || '').trim()
+      const userKey = rawUser.toLowerCase()
       const pass = String(body.password || '')
+      const remember = Boolean(body.remember)
+      const ttlMs = remember ? REMEMBER_TTL_MS : SESSION_TTL_MS
+
+      // 1. Check env-var admin account
       const hash = scryptSync(pass, PASSWORD_SALT, 32)
-      const validUser = user === STAFF_USERNAME
-      const validPass = timingSafeEqual(hash, PASSWORD_HASH)
-      if (!validUser || !validPass) {
-        return sendJson(res, 401, { error: 'Invalid staff username or password' }), true
+      const isAdminUser = rawUser === STAFF_USERNAME
+      const isAdminPass = timingSafeEqual(hash, PASSWORD_HASH)
+      if (isAdminUser && isAdminPass) {
+        const token = signToken({
+          userId: 'ADMIN',
+          username: STAFF_USERNAME,
+          email: STAFF_USERNAME,
+          name: 'Admin',
+          role: 'admin',
+          label: 'Municipal Admin',
+          exp: Date.now() + ttlMs,
+        })
+        return sendJson(
+          res,
+          200,
+          {
+            authenticated: true,
+            user: {
+              id: 'ADMIN',
+              username: STAFF_USERNAME,
+              email: STAFF_USERNAME,
+              name: 'Admin',
+              role: 'admin',
+              label: 'Municipal Admin',
+            },
+          },
+          { 'set-cookie': makeCookieHeader(token, ttlMs / 1000, isHttpsRequest(req)) },
+        ), true
       }
+
+      // 2. Check registered resident/staff accounts in shared DB
+      const found = db.users.find((u) => u.email === userKey)
+      if (found && verifyPassword(pass, found.passwordSalt, found.passwordHash)) {
+        const userPayload = publicUser(found)
+        const token = signToken({
+          userId: found.id,
+          username: found.email,
+          email: found.email,
+          name: found.name,
+          role: found.role,
+          label: userPayload.label,
+          exp: Date.now() + ttlMs,
+        })
+        return sendJson(
+          res,
+          200,
+          { authenticated: true, user: userPayload },
+          { 'set-cookie': makeCookieHeader(token, ttlMs / 1000, isHttpsRequest(req)) },
+        ), true
+      }
+
+      return sendJson(res, 401, { error: 'Invalid email/username or password' }), true
+    }
+
+    if (req.method === 'PATCH' && pathname === '/api/auth/profile') {
+      const session = getSession(req)
+      if (!session || !session.userId || session.role === 'demo') {
+        return sendJson(res, 401, { error: 'Sign in with a personal account to update profile.' }), true
+      }
+      if (session.userId === 'ADMIN') {
+        return sendJson(res, 400, { error: 'Admin password is set via STAFF_PASSWORD environment variable.' }), true
+      }
+      const user = db.users.find((u) => u.id === session.userId)
+      if (!user) return sendJson(res, 404, { error: 'Account not found' }), true
+      const body = await readJsonBody(req)
+      const nextName =
+        body.name !== undefined ? String(body.name).trim() : user.name
+      if (nextName.length < 2) {
+        return sendJson(res, 400, { error: 'Name must be at least 2 characters.' }), true
+      }
+      const updatedUser = { ...user, name: nextName }
+      if (body.newPassword) {
+        const nextPass = String(body.newPassword)
+        if (nextPass.length < 6) {
+          return sendJson(res, 400, { error: 'New password must be at least 6 characters.' }), true
+        }
+        if (!verifyPassword(String(body.currentPassword || ''), user.passwordSalt, user.passwordHash)) {
+          return sendJson(res, 401, { error: 'Current password is incorrect.' }), true
+        }
+        const { salt, hash } = hashPassword(nextPass)
+        updatedUser.passwordSalt = salt
+        updatedUser.passwordHash = hash
+      }
+      saveDb({
+        ...db,
+        users: db.users.map((u) => (u.id === user.id ? updatedUser : u)),
+      })
+      const userPayload = publicUser(updatedUser)
       const token = signToken({
-        username: STAFF_USERNAME,
-        role: 'admin',
-        label: 'Municipal Admin',
-        exp: Date.now() + SESSION_TTL_MS,
+        userId: updatedUser.id,
+        username: updatedUser.email,
+        email: updatedUser.email,
+        name: updatedUser.name,
+        role: updatedUser.role,
+        label: userPayload.label,
+        exp: session.exp || Date.now() + SESSION_TTL_MS,
       })
       return sendJson(
         res,
         200,
-        {
-          authenticated: true,
-          user: {
-            username: STAFF_USERNAME,
-            role: 'admin',
-            label: 'Municipal Admin',
-          },
-        },
-        { 'set-cookie': makeCookieHeader(token, SESSION_TTL_MS / 1000, isHttpsRequest(req)) },
+        { authenticated: true, user: userPayload },
+        { 'set-cookie': makeCookieHeader(token, Math.max(60, Math.round(((session.exp || Date.now() + SESSION_TTL_MS) - Date.now()) / 1000)), isHttpsRequest(req)) },
       ), true
+    }
+
+    if (req.method === 'GET' && pathname === '/api/resident/my-reports') {
+      const session = getSession(req)
+      if (!session || !session.userId) {
+        return sendJson(res, 401, { error: 'Sign in required' }), true
+      }
+      const mine = db.reports
+        .filter((r) => r.reporterUserId === session.userId)
+        .map((r) => {
+          const iss = db.issues.find((i) => i.reportIds.includes(r.id))
+          return {
+            id: r.id,
+            title: r.title,
+            category: r.category,
+            address: r.address,
+            createdAt: r.createdAt,
+            issueId: iss?.id || null,
+            status: iss?.status || 'open',
+            department: iss?.department || '',
+            slaDueAt: iss?.slaDueAt || null,
+          }
+        })
+      return sendJson(res, 200, { reports: mine }), true
     }
 
     if (req.method === 'POST' && pathname === '/api/auth/demo') {
@@ -809,7 +1138,10 @@ export async function handleApiRequest(req, res) {
       if (!session) {
         return sendJson(res, 401, { error: 'Staff sign-in required' }), true
       }
-      const actor = session.username
+      if (!['admin', 'staff', 'demo'].includes(session.role)) {
+        return sendJson(res, 403, { error: 'Staff account required to access the staff desk.' }), true
+      }
+      const actor = session.name || session.username
 
       if (req.method === 'GET' && pathname === '/api/staff/state') {
         return sendJson(res, 200, {
@@ -1010,11 +1342,110 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, { state: next, duplicatePairs: findDuplicatePairs(next) }), true
       }
 
+      if (req.method === 'POST' && /^\/api\/staff\/issues\/[^/]+\/verify$/.test(pathname)) {
+        const parts = pathname.split('/')
+        const id = decodeURIComponent(parts[4] || '')
+        const existing = db.issues.find((i) => i.id === id)
+        if (!existing) return sendJson(res, 404, { error: 'Issue not found' }), true
+        const body = await readJsonBody(req)
+        const nextVerified =
+          typeof body.verified === 'boolean' ? body.verified : !existing.verified
+        const nextAdvice =
+          body.drivingAdvice !== undefined
+            ? String(body.drivingAdvice).trim()
+            : existing.drivingAdvice || defaultDrivingAdvice(existing.category)
+        const nowIso = new Date().toISOString()
+        const updated = {
+          ...existing,
+          verified: nextVerified,
+          verifiedAt: nextVerified ? nowIso : undefined,
+          verifiedBy: nextVerified ? actor : undefined,
+          drivingAdvice: nextAdvice,
+          history: [
+            ...existing.history,
+            {
+              id: `EV-${db.seq.event}`,
+              at: nowIso,
+              actor,
+              kind: 'note',
+              message: nextVerified
+                ? `Verified by corporation — published to public Road Safety Map & Chrome Extension. Advice: "${nextAdvice}"`
+                : 'Removed from public Road Safety Map & Chrome Extension.',
+            },
+          ],
+        }
+        const next = {
+          ...db,
+          issues: db.issues.map((i) => (i.id === id ? updated : i)),
+          seq: { ...db.seq, event: db.seq.event + 1 },
+        }
+        saveDb(next)
+        return sendJson(res, 200, { state: next, duplicatePairs: findDuplicatePairs(next) }), true
+      }
+
+      if (req.method === 'POST' && pathname === '/api/staff/issues/purge-resolved') {
+        if (session.role === 'demo') {
+          return sendJson(res, 403, { error: 'Demo accounts cannot remove resolved issues.' }), true
+        }
+        const removable = db.issues.filter(
+          (i) => i.status === 'resolved' || i.status === 'closed',
+        )
+        const removedIssueIds = new Set(removable.map((i) => i.id))
+        const removedReportIds = new Set(removable.flatMap((i) => i.reportIds))
+        const next = {
+          ...db,
+          issues: db.issues.filter((i) => !removedIssueIds.has(i.id)),
+          reports: db.reports.filter((r) => !removedReportIds.has(r.id)),
+          dismissed: db.dismissed.filter(
+            (d) =>
+              !removedIssueIds.has(d.issueAId) &&
+              !removedIssueIds.has(d.issueBId),
+          ),
+        }
+        saveDb(next)
+        return sendJson(res, 200, {
+          removedIssues: removedIssueIds.size,
+          removedReports: removedReportIds.size,
+          state: next,
+          duplicatePairs: findDuplicatePairs(next),
+        }), true
+      }
+
+      if (req.method === 'DELETE' && pathname.startsWith('/api/staff/issues/')) {
+        if (session.role === 'demo') {
+          return sendJson(res, 403, { error: 'Demo accounts cannot delete issues.' }), true
+        }
+        const id = decodeURIComponent(pathname.split('/').pop() || '')
+        const target = db.issues.find((i) => i.id === id)
+        if (!target) return sendJson(res, 404, { error: 'Issue not found' }), true
+        if (target.status !== 'resolved' && target.status !== 'closed') {
+          return sendJson(res, 400, { error: 'Only resolved or closed issues can be removed.' }), true
+        }
+        const dropReports = new Set(target.reportIds)
+        const next = {
+          ...db,
+          issues: db.issues.filter((i) => i.id !== id),
+          reports: db.reports.filter((r) => !dropReports.has(r.id)),
+          dismissed: db.dismissed.filter(
+            (d) => d.issueAId !== id && d.issueBId !== id,
+          ),
+        }
+        saveDb(next)
+        return sendJson(res, 200, {
+          removedId: id,
+          removedReports: dropReports.size,
+          state: next,
+          duplicatePairs: findDuplicatePairs(next),
+        }), true
+      }
+
       if (req.method === 'POST' && pathname === '/api/staff/reset') {
         if (session.role !== 'admin') {
           return sendJson(res, 403, { error: 'Only full admin staff can restore sample data.' }), true
         }
         const fresh = createSeedState()
+        fresh.users = db.users || []
+        fresh.seq.user = db.seq?.user || fresh.users.length + 1
         saveDb(fresh)
         return sendJson(res, 200, { state: fresh, duplicatePairs: findDuplicatePairs(fresh) }), true
       }

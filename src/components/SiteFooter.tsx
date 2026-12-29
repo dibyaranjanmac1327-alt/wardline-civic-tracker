@@ -1,3 +1,4 @@
+import { Mail } from 'lucide-react'
 import { BrandMark } from './Brand'
 
 export function SiteFooter() {
@@ -27,6 +28,22 @@ export function SiteFooter() {
           see the same live queue across devices, while names and contact info
           stay hidden from public pages.
         </p>
+      </div>
+
+      <div className="border-t border-line bg-paper-2/40">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4 text-xs text-ink-2 sm:px-6">
+          <p>
+            © {new Date().getFullYear()} <strong className="text-ink">Wardline</strong>{' '}
+            · Dibya Ranjan Sahoo. All rights reserved.
+          </p>
+          <a
+            href="mailto:dibyaranjan1327@gmail.com"
+            className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-brand hover:underline"
+          >
+            <Mail className="h-3.5 w-3.5" />
+            For further info: dibyaranjan1327@gmail.com
+          </a>
+        </div>
       </div>
     </footer>
   )

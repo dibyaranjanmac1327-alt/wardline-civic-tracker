@@ -1,6 +1,6 @@
 # Wardline — Civic Issue Tracker with Duplicate Detection
 
-**Live site:** https://civic-tracker.fly.dev/ 
+**Live site:** https://civic-tracker.fly.dev/  
 **Try demo tools:** https://civic-tracker.fly.dev/report?demo=1
 
 ![Wardline merge and split animation](public/merge-demo.gif)
@@ -93,3 +93,9 @@ Optional environment variables (`.env` locally, or Fly.io secrets in production)
 3. Add **perceptual image hashing / visual embeddings** alongside location buckets and text similarity to catch duplicate photos with sparse descriptions.
 4. Add **SMS / WhatsApp / email status notifications** when an issue is assigned, merged, split, or resolved.
 5. Add full **Odia & Hindi localization** across the tracker receipt, footer, and public status timeline.
+
+---
+
+## Copyright & Contact
+© 2026 **Wardline** · Built by **Dibya Ranjan Sahoo**. All rights reserved.  
+For further info, feedback, or collaboration: **dibyaranjan1327@gmail.com**

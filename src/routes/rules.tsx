@@ -14,17 +14,17 @@ function RulesPage() {
     publicSummary,
     publicLoading,
     state,
-    auth,
+    isStaffUser,
     updateRule,
     reapplyRulesToOpen,
   } = useCivicStore()
   const { toast, show } = useToast()
 
-  const rules = auth.authenticated
+  const rules = isStaffUser
     ? state.rules
     : (publicSummary?.rules ?? state.rules)
 
-  const issues = auth.authenticated
+  const issues = isStaffUser
     ? state.issues
     : (publicSummary?.issues ?? []).map((p) => ({
         ...p,
@@ -50,7 +50,7 @@ function RulesPage() {
             deadline.
           </p>
         </div>
-        {auth.authenticated ? (
+        {isStaffUser ? (
           <button
             type="button"
             onClick={() => {
@@ -107,7 +107,7 @@ function RulesPage() {
             <SlidersHorizontal className="h-4 w-4 text-brand" />
             Category → Department routing matrix
           </span>
-          {!auth.authenticated && (
+          {!isStaffUser && (
             <span className="font-mono text-[10px] text-ink-3">
               Read-only public view
             </span>
@@ -134,7 +134,7 @@ function RulesPage() {
                   <td className="px-4 py-3.5">
                     <input
                       value={rule.department}
-                      disabled={!auth.authenticated}
+                      disabled={!isStaffUser}
                       onChange={(e) =>
                         void updateRule(rule.category, {
                           department: e.target.value,
@@ -147,7 +147,7 @@ function RulesPage() {
                   <td className="px-4 py-3.5">
                     <input
                       value={rule.defaultCrew}
-                      disabled={!auth.authenticated}
+                      disabled={!isStaffUser}
                       onChange={(e) =>
                         void updateRule(rule.category, {
                           defaultCrew: e.target.value,
@@ -163,7 +163,7 @@ function RulesPage() {
                       min={1}
                       max={240}
                       value={rule.slaHours}
-                      disabled={!auth.authenticated}
+                      disabled={!isStaffUser}
                       onChange={(e) =>
                         void updateRule(rule.category, {
                           slaHours: Math.max(1, Number(e.target.value) || 1),
@@ -176,7 +176,7 @@ function RulesPage() {
                   <td className="px-4 py-3.5">
                     <select
                       value={rule.priority}
-                      disabled={!auth.authenticated}
+                      disabled={!isStaffUser}
                       onChange={(e) =>
                         void updateRule(rule.category, {
                           priority: e.target.value as Priority,
@@ -220,7 +220,7 @@ function RulesPage() {
           </p>
           <h2 className="mt-1 font-display text-2xl">SLA snapshot by ward</h2>
           <div className="mt-4 space-y-3">
-            {publicLoading && !auth.authenticated ? (
+            {publicLoading && !isStaffUser ? (
               <p className="rounded-xl border border-line bg-paper p-4 text-xs text-ink-2">
                 Loading…
               </p>

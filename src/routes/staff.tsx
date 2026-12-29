@@ -10,7 +10,9 @@ import {
   RotateCcw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Split,
+  Trash2,
   Undo2,
   X,
 } from 'lucide-react'
@@ -34,6 +36,7 @@ import {
   googleMapsUrl,
   osmUrl,
 } from '../lib/geolocation'
+import { defaultDrivingAdvice } from '../lib/hazards'
 import {
   CATEGORY_LABELS,
   STATUS_META,
@@ -86,11 +89,15 @@ function StaffPage() {
     pendingReviewCount,
     reportsById,
     auth,
+    isStaffUser,
     retryAuth,
     logout,
     mergeIssues,
     splitReport,
     updateIssue,
+    verifyIssue,
+    deleteResolvedIssue,
+    purgeResolvedIssues,
     dismissPair,
     restorePair,
     resetDemo,
@@ -107,6 +114,7 @@ function StaffPage() {
   const [slaFilter, setSlaFilter] = useState('all')
   const [manualMergeId, setManualMergeId] = useState('')
   const [noteText, setNoteText] = useState('')
+  const [adviceDraft, setAdviceDraft] = useState('')
   const [mapFocus, setMapFocus] = useState<GeoPoint | null>(null)
 
   useEffect(() => {
@@ -119,6 +127,14 @@ function StaffPage() {
 
   const selectedIssue =
     state.issues.find((i) => i.id === selectedId) ?? state.issues[0] ?? null
+
+  useEffect(() => {
+    if (!selectedIssue) return
+    setAdviceDraft(
+      selectedIssue.drivingAdvice ||
+        defaultDrivingAdvice(selectedIssue.category),
+    )
+  }, [selectedIssue?.id, selectedIssue?.drivingAdvice, selectedIssue?.category])
 
   const departments = useMemo(
     () =>
@@ -253,11 +269,26 @@ function StaffPage() {
     )
   }
 
-  if (!auth.authenticated) {
-    return <StaffLogin />
+  if (!auth.authenticated || !isStaffUser) {
+    return (
+      <div className="space-y-2">
+        {auth.authenticated && !isStaffUser && (
+          <p className="mx-auto mt-8 max-w-md rounded-xl border border-accent/40 bg-accent-tint/50 px-4 py-3 text-center text-xs text-ink">
+            You’re signed in as a <strong>Resident</strong> (
+            {auth.user?.name || auth.user?.username}). Sign in or create a{' '}
+            <strong>Staff</strong> account below to access the Staff Desk.
+          </p>
+        )}
+        <StaffLogin />
+      </div>
+    )
   }
 
   const isAdmin = auth.user?.role === 'admin'
+  const canCleanup = auth.user?.role === 'admin' || auth.user?.role === 'staff'
+  const resolvedCount = state.issues.filter(
+    (i) => i.status === 'resolved' || i.status === 'closed',
+  ).length
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
@@ -282,6 +313,31 @@ function StaffPage() {
               {auth.user?.label || auth.user?.username}
             </strong>
           </span>
+          {canCleanup && resolvedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  !window.confirm(
+                    `Remove all ${resolvedCount} resolved/closed issue(s) and their linked reports from the server?`,
+                  )
+                ) {
+                  return
+                }
+                void purgeResolvedIssues().then((res) =>
+                  show(
+                    res.ok
+                      ? `Removed ${res.removedIssues} resolved issue(s) (${res.removedReports} report(s)) from the server.`
+                      : res.error || 'Could not remove resolved issues.',
+                  ),
+                )
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-700 transition-colors hover:bg-red-500/20 dark:text-red-300"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Remove resolved ({resolvedCount})
+            </button>
+          )}
           {isAdmin && (
             <button
               type="button"
@@ -462,6 +518,14 @@ function StaffPage() {
                         {iss.reportIds.length} report
                         {iss.reportIds.length === 1 ? '' : 's'}
                       </span>
+                      {iss.verified &&
+                        iss.status !== 'resolved' &&
+                        iss.status !== 'closed' && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-brand-tint px-2 py-0.5 font-mono text-[10px] font-semibold text-brand">
+                            <ShieldCheck className="h-3 w-3" />
+                            Verified
+                          </span>
+                        )}
                       {hasPair && (
                         <span className="rounded-full bg-accent-tint px-2 py-0.5 font-mono text-[10px] font-semibold text-accent">
                           dup check
@@ -527,6 +591,109 @@ function StaffPage() {
                 </div>
 
                 <SlaProgressBar issue={selectedIssue} />
+
+                {/* Corporation verification -> public Road Safety Map & Chrome Extension */}
+                <section className="space-y-2.5 rounded-xl border border-brand/30 bg-brand-tint/40 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-brand">
+                      <ShieldCheck className="h-4 w-4" />
+                      Public Road Safety &amp; Google Maps Extension
+                    </span>
+                    <span className="rounded-full bg-card px-2.5 py-0.5 font-mono text-[10px] font-semibold text-ink-2">
+                      {selectedIssue.verified &&
+                      selectedIssue.status !== 'resolved' &&
+                      selectedIssue.status !== 'closed'
+                        ? 'LIVE on maps'
+                        : selectedIssue.status === 'resolved' ||
+                            selectedIssue.status === 'closed'
+                          ? 'Auto-cleared (resolved)'
+                          : 'Internal only'}
+                    </span>
+                  </div>
+                  <input
+                    value={adviceDraft}
+                    onChange={(e) => setAdviceDraft(e.target.value)}
+                    placeholder="Driver safety note (e.g. Avoid in rain, no lights at night)..."
+                    aria-label="Driver safety advice"
+                    className="w-full rounded-lg border border-line bg-card px-3 py-2 text-xs text-ink"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void verifyIssue(
+                          selectedIssue.id,
+                          true,
+                          adviceDraft,
+                        ).then((res) =>
+                          show(
+                            res.ok
+                              ? `${selectedIssue.id} verified & published to Road Safety Map + Chrome Extension.`
+                              : res.error || 'Could not verify issue.',
+                          ),
+                        )
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-brand px-4 py-1.5 text-xs font-semibold text-white dark:text-[#0e1312]"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      {selectedIssue.verified
+                        ? 'Update verified warning'
+                        : 'Verify & publish to maps'}
+                    </button>
+                    {selectedIssue.verified && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void verifyIssue(selectedIssue.id, false).then((res) =>
+                            show(
+                              res.ok
+                                ? `${selectedIssue.id} removed from public Road Safety Map.`
+                                : res.error || 'Could not unverify issue.',
+                            ),
+                          )
+                        }}
+                        className="rounded-full border border-line bg-card px-3.5 py-1.5 text-xs font-semibold text-ink-2 hover:text-ink"
+                      >
+                        Unpublish
+                      </button>
+                    )}
+                  </div>
+                </section>
+
+                {canCleanup &&
+                  (selectedIssue.status === 'resolved' ||
+                    selectedIssue.status === 'closed') && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-500/30 bg-red-500/5 px-4 py-3 text-xs">
+                      <span className="text-ink-2">
+                        This issue is finished. Remove it from the server so the
+                        queue stays clean.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (
+                            !window.confirm(
+                              `Delete ${selectedIssue.id} and its linked reports from the server?`,
+                            )
+                          ) {
+                            return
+                          }
+                          void deleteResolvedIssue(selectedIssue.id).then(
+                            (res) =>
+                              show(
+                                res.ok
+                                  ? `Removed ${selectedIssue.id} from the server.`
+                                  : res.error || 'Could not remove issue.',
+                              ),
+                          )
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-red-600 px-3.5 py-1.5 font-semibold text-white hover:bg-red-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove from server
+                      </button>
+                    </div>
+                  )}
 
                 {/* Assignment & workflow controls */}
                 <div className="grid gap-3 rounded-xl border border-line bg-paper p-4 sm:grid-cols-2">

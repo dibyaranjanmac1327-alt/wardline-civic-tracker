@@ -20,6 +20,7 @@ import {
   SlaChip,
   StatusBadge,
 } from '../components/CivicBadges'
+import { AccountModal } from '../components/AccountModal'
 import { PlaceSearchBox } from '../components/PlaceSearchBox'
 import { Toast, useToast } from '../components/Toast'
 import { WardMap } from '../components/WardMap'
@@ -44,6 +45,7 @@ import { QUICK_LOCATIONS, WARDS } from '../lib/seed'
 import {
   useCivicStore,
   type LookupResult,
+  type MyReportSummary,
   type PublicDuplicateMatch,
 } from '../lib/store'
 import type { GeoPoint, IssueCategory } from '../lib/types'
@@ -71,9 +73,17 @@ const CATEGORIES: IssueCategory[] = [
 function ReportPage() {
   const { code: initialCode, demo } = Route.useSearch()
   const isDemoMode = demo === '1'
-  const { publicSummary, checkDuplicates, submitReport, lookupReport } =
-    useCivicStore()
+  const {
+    publicSummary,
+    auth,
+    checkDuplicates,
+    submitReport,
+    lookupReport,
+    fetchMyReports,
+  } = useCivicStore()
   const { toast, show } = useToast()
+  const [accountOpen, setAccountOpen] = useState(false)
+  const [myReports, setMyReports] = useState<MyReportSummary[]>([])
 
   const [lang, setLang] = useState<Lang>('en')
   const t = REPORT_I18N[lang]
@@ -118,6 +128,19 @@ function ReportPage() {
   const [lookupCode, setLookupCode] = useState(initialCode ?? '')
   const [tracked, setTracked] = useState<LookupResult | null>(null)
   const [lookupDone, setLookupDone] = useState(false)
+
+  // Auto-fill name/contact and load personal report history when signed in
+  useEffect(() => {
+    if (!auth.authenticated || !auth.user) {
+      setMyReports([])
+      return
+    }
+    if (!reporterName && auth.user.name) setReporterName(auth.user.name)
+    if (!reporterContact && auth.user.email && auth.user.id !== 'ADMIN') {
+      setReporterContact(auth.user.email)
+    }
+    void fetchMyReports().then(setMyReports)
+  }, [auth.authenticated, auth.user, fetchMyReports])
 
   useEffect(() => {
     return () => {
@@ -309,6 +332,7 @@ function ReportPage() {
       setDescription('')
       setCandidates([])
       if (!isDemoMode) setPhotoUrl('')
+      if (auth.authenticated) void fetchMyReports().then(setMyReports)
       show(
         attachToIssueId
           ? `Added ${res.reportId} to ${res.issueId}.`
@@ -747,9 +771,20 @@ function ReportPage() {
 
           {/* Optional private contact info */}
           <div className="space-y-2 border-t border-line pt-4">
-            <p className="text-xs font-semibold text-ink-2">
-              {t.optionalContact}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-ink-2">
+                {t.optionalContact}
+              </p>
+              <button
+                type="button"
+                onClick={() => setAccountOpen(true)}
+                className="text-xs font-semibold text-brand hover:underline"
+              >
+                {auth.authenticated
+                  ? `Signed in as ${auth.user?.name || auth.user?.username}`
+                  : 'Create account / Sign in'}
+              </button>
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <input
                 value={reporterName}
@@ -841,9 +876,52 @@ function ReportPage() {
               )
             )}
           </section>
+
+          {auth.authenticated && (
+            <section className="rounded-2xl border border-line bg-card p-5">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-brand">
+                Saved to your account
+              </p>
+              <h2 className="mt-1 font-display text-2xl">
+                My reports ({myReports.length})
+              </h2>
+              {myReports.length === 0 ? (
+                <p className="mt-2 text-xs text-ink-2">
+                  Reports you submit while signed in will appear here across
+                  devices.
+                </p>
+              ) : (
+                <ul className="mt-3 space-y-2">
+                  {myReports.map((r) => (
+                    <li key={r.id}>
+                      <button
+                        type="button"
+                        onClick={() => setLookupCode(r.id)}
+                        className="w-full rounded-xl border border-line bg-paper p-3 text-left transition-colors hover:border-brand"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] font-semibold text-brand">
+                            {r.id}
+                          </span>
+                          <StatusBadge status={r.status} />
+                        </div>
+                        <p className="mt-1 truncate text-xs font-semibold text-ink">
+                          {r.title}
+                        </p>
+                        <p className="truncate text-[11px] text-ink-3">
+                          {r.address}
+                        </p>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
         </aside>
       </div>
 
+      <AccountModal open={accountOpen} onClose={() => setAccountOpen(false)} />
       <Toast toast={toast} />
     </div>
   )

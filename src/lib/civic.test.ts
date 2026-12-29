@@ -17,6 +17,7 @@ import {
   worldPxToLatLng,
 } from './geolocation'
 import { googleDirectionsUrl, googleEmbedUrl } from './googleMaps'
+import { computeEffectiveSeverity, getConditionLabel } from './hazards'
 import { DEFAULT_RULES, computeSlaDueAt, getSlaSnapshot, resolveRule } from './routing'
 import { WARDS, createSeedState } from './seed'
 import {
@@ -306,5 +307,17 @@ describe('real-time geolocation helpers', () => {
     expect(googleDirectionsUrl(20.2984, 85.8258)).toBe(
       'https://www.google.com/maps/dir/?api=1&destination=20.2984,85.8258',
     )
+  })
+})
+
+describe('verified road safety hazard severity', () => {
+  it('bumps potholes to avoid in rain and highlights unlit roads at night', () => {
+    const pothole = { category: 'pothole' as const, baseSeverity: 'caution' as const, rainRisk: true, nightRisk: true }
+    expect(computeEffectiveSeverity(pothole, { rainy: false, night: false })).toBe('caution')
+    expect(computeEffectiveSeverity(pothole, { rainy: true, night: false })).toBe('avoid')
+    expect(getConditionLabel(pothole, { rainy: true, night: false })).toBe('Avoid in rain')
+
+    const light = { category: 'streetlight' as const, baseSeverity: 'caution' as const, rainRisk: false, nightRisk: true }
+    expect(getConditionLabel(light, { rainy: false, night: true })).toBe('No lights — caution at night')
   })
 })

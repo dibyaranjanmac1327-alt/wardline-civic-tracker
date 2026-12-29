@@ -49,6 +49,8 @@ export interface Report {
   bucket: string
   reporterName: string
   reporterContact: string
+  /** Set when filed by a signed-in resident account. */
+  reporterUserId?: string
   createdAt: string
   /** Original standalone issue ID, kept for traceability after merges. */
   initialIssueId?: string
@@ -94,6 +96,11 @@ export interface Issue {
   openedAt: string
   slaDueAt: string
   resolvedAt?: string
+  /** Set when municipal corporation verifies the hazard for public road safety maps & extension. */
+  verified?: boolean
+  verifiedAt?: string
+  verifiedBy?: string
+  drivingAdvice?: string
   history: HistoryEntry[]
 }
 

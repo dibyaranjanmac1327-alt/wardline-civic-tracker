@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Wardline Road Safety for Google Maps",
+  "version": "1.0.0",
+  "description": "Shows corporation-verified potholes, waterlogging, and unlit streets directly on Google Maps. Clears automatically when resolved.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://civic-tracker.fly.dev/*",
+    "http://localhost:3000/*",
+    "https://www.google.com/maps/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Wardline Road Safety"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.google.com/maps/*"],
+      "css": ["content.css"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

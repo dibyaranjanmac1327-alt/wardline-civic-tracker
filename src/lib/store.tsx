@@ -560,7 +560,26 @@ export interface AuthState {
   checked: boolean
   timedOut: boolean
   authenticated: boolean
-  user: { username: string; role: string; label?: string } | null
+  user: {
+    id?: string | null
+    username: string
+    email?: string
+    name?: string
+    role: string
+    label?: string
+  } | null
+}
+
+export interface MyReportSummary {
+  id: string
+  title: string
+  category: IssueCategory
+  address: string
+  createdAt: string
+  issueId: string | null
+  status: IssueStatus
+  department: string
+  slaDueAt: string | null
 }
 
 /* ---------------- React Context backed by shared server API ---------------- */
@@ -573,6 +592,7 @@ interface CivicContextValue {
   duplicatePairs: DuplicatePair[]
   reportsById: Map<string, Report>
   auth: AuthState
+  isStaffUser: boolean
   loadingStaff: boolean
   apiError: string | null
   refreshPublic: () => Promise<void>
@@ -589,7 +609,24 @@ interface CivicContextValue {
     attachToIssueId?: string,
   ) => Promise<SubmitResult>
   lookupReport: (code: string) => Promise<LookupResult | null>
-  login: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>
+  fetchMyReports: () => Promise<MyReportSummary[]>
+  register: (input: {
+    name: string
+    email: string
+    password: string
+    role: 'resident' | 'staff'
+    remember: boolean
+  }) => Promise<{ ok: boolean; error?: string; role?: string }>
+  login: (
+    username: string,
+    password: string,
+    remember?: boolean,
+  ) => Promise<{ ok: boolean; error?: string; role?: string }>
+  updateProfile: (input: {
+    name?: string
+    currentPassword?: string
+    newPassword?: string
+  }) => Promise<{ ok: boolean; error?: string }>
   loginDemo: () => Promise<{ ok: boolean; error?: string }>
   logout: () => Promise<void>
   mergeIssues: (targetId: string, sourceId: string, reason?: string) => Promise<void>
@@ -609,6 +646,20 @@ interface CivicContextValue {
     }>,
     note?: string,
   ) => Promise<void>
+  verifyIssue: (
+    issueId: string,
+    verified: boolean,
+    drivingAdvice?: string,
+  ) => Promise<{ ok: boolean; error?: string }>
+  deleteResolvedIssue: (
+    issueId: string,
+  ) => Promise<{ ok: boolean; removedReports?: number; error?: string }>
+  purgeResolvedIssues: () => Promise<{
+    ok: boolean
+    removedIssues?: number
+    removedReports?: number
+    error?: string
+  }>
   dismissPair: (aId: string, bId: string, reason?: string) => Promise<void>
   restorePair: (key: string) => Promise<void>
   updateRule: (
@@ -686,7 +737,7 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
       }
       const data = (await res.json()) as {
         authenticated: boolean
-        user?: { username: string; role: string; label?: string }
+        user?: AuthState['user']
       }
       setAuth({
         checked: true,
@@ -694,7 +745,11 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
         authenticated: data.authenticated,
         user: data.user ?? null,
       })
-      if (data.authenticated) {
+      if (
+        data.authenticated &&
+        data.user &&
+        ['admin', 'staff', 'demo'].includes(data.user.role)
+      ) {
         await refreshStaff()
       }
     } catch (err) {
@@ -714,8 +769,12 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
     void checkSession()
   }, [refreshPublic, checkSession])
 
+  const isStaffUser =
+    auth.authenticated &&
+    Boolean(auth.user && ['admin', 'staff', 'demo'].includes(auth.user.role))
+
   // Single canonical pending-review count shared by header, home page, and staff desk.
-  const pendingReviewCount = auth.authenticated
+  const pendingReviewCount = isStaffUser
     ? duplicatePairs.length
     : (publicSummary?.stats.pendingReviewCount ?? 0)
 
@@ -740,7 +799,7 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
       publicLoading,
       pendingReviewCount,
       state,
-      duplicatePairs: auth.authenticated
+      duplicatePairs: isStaffUser
         ? duplicatePairs
         : findDuplicatePairs(
             state.issues,
@@ -749,6 +808,7 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
           ),
       reportsById,
       auth,
+      isStaffUser,
       loadingStaff,
       apiError,
       refreshPublic,
@@ -791,16 +851,53 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
         if (!res.ok) return null
         return (await res.json()) as LookupResult
       },
-      login: async (username, password) => {
+      fetchMyReports: async () => {
+        const res = await fetch('/api/resident/my-reports', {
+          credentials: 'same-origin',
+        })
+        if (!res.ok) return []
+        const data = (await res.json()) as { reports: MyReportSummary[] }
+        return data.reports
+      },
+      register: async (input) => {
+        const res = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify(input),
+        })
+        const data = (await res.json().catch(() => ({}))) as {
+          authenticated?: boolean
+          user?: AuthState['user']
+          error?: string
+        }
+        if (!res.ok || !data.authenticated) {
+          return { ok: false, error: data.error || 'Could not create account' }
+        }
+        setAuth({
+          checked: true,
+          timedOut: false,
+          authenticated: true,
+          user: data.user ?? null,
+        })
+        if (
+          data.user &&
+          ['admin', 'staff', 'demo'].includes(data.user.role)
+        ) {
+          await refreshStaff()
+        }
+        return { ok: true, role: data.user?.role }
+      },
+      login: async (username, password, remember = true) => {
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           credentials: 'same-origin',
-          body: JSON.stringify({ username, password }),
+          body: JSON.stringify({ username, password, remember }),
         })
         const data = (await res.json().catch(() => ({}))) as {
           authenticated?: boolean
-          user?: { username: string; role: string }
+          user?: AuthState['user']
           error?: string
         }
         if (!res.ok || !data.authenticated) {
@@ -812,7 +909,30 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
           authenticated: true,
           user: data.user ?? null,
         })
-        await refreshStaff()
+        if (
+          data.user &&
+          ['admin', 'staff', 'demo'].includes(data.user.role)
+        ) {
+          await refreshStaff()
+        }
+        return { ok: true, role: data.user?.role }
+      },
+      updateProfile: async (input) => {
+        const res = await fetch('/api/auth/profile', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify(input),
+        })
+        const data = (await res.json().catch(() => ({}))) as {
+          authenticated?: boolean
+          user?: AuthState['user']
+          error?: string
+        }
+        if (!res.ok || !data.authenticated) {
+          return { ok: false, error: data.error || 'Could not update profile' }
+        }
+        setAuth((prev) => ({ ...prev, user: data.user ?? prev.user }))
         return { ok: true }
       },
       loginDemo: async () => {
@@ -886,6 +1006,81 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
         )
         if (res.ok) applyStaffResponse(await res.json())
       },
+      verifyIssue: async (issueId, verified, drivingAdvice) => {
+        const res = await fetch(
+          `/api/staff/issues/${encodeURIComponent(issueId)}/verify`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ verified, drivingAdvice }),
+          },
+        )
+        const data = (await res.json().catch(() => ({}))) as {
+          state?: CivicState
+          duplicatePairs?: DuplicatePair[]
+          error?: string
+        }
+        if (!res.ok || !data.state || !data.duplicatePairs) {
+          return { ok: false, error: data.error || 'Could not update verification' }
+        }
+        applyStaffResponse({
+          state: data.state,
+          duplicatePairs: data.duplicatePairs,
+        })
+        return { ok: true }
+      },
+      deleteResolvedIssue: async (issueId) => {
+        const res = await fetch(
+          `/api/staff/issues/${encodeURIComponent(issueId)}`,
+          {
+            method: 'DELETE',
+            credentials: 'same-origin',
+          },
+        )
+        const data = (await res.json().catch(() => ({}))) as {
+          removedReports?: number
+          state?: CivicState
+          duplicatePairs?: DuplicatePair[]
+          error?: string
+        }
+        if (!res.ok || !data.state || !data.duplicatePairs) {
+          return { ok: false, error: data.error || 'Could not remove issue' }
+        }
+        applyStaffResponse({
+          state: data.state,
+          duplicatePairs: data.duplicatePairs,
+        })
+        return { ok: true, removedReports: data.removedReports }
+      },
+      purgeResolvedIssues: async () => {
+        const res = await fetch('/api/staff/issues/purge-resolved', {
+          method: 'POST',
+          credentials: 'same-origin',
+        })
+        const data = (await res.json().catch(() => ({}))) as {
+          removedIssues?: number
+          removedReports?: number
+          state?: CivicState
+          duplicatePairs?: DuplicatePair[]
+          error?: string
+        }
+        if (!res.ok || !data.state || !data.duplicatePairs) {
+          return {
+            ok: false,
+            error: data.error || 'Could not remove resolved issues',
+          }
+        }
+        applyStaffResponse({
+          state: data.state,
+          duplicatePairs: data.duplicatePairs,
+        })
+        return {
+          ok: true,
+          removedIssues: data.removedIssues,
+          removedReports: data.removedReports,
+        }
+      },
       dismissPair: async (aId, bId, reason) => {
         const res = await fetch('/api/staff/dismiss', {
           method: 'POST',
@@ -944,6 +1139,7 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
       duplicatePairs,
       reportsById,
       auth,
+      isStaffUser,
       loadingStaff,
       apiError,
       refreshPublic,

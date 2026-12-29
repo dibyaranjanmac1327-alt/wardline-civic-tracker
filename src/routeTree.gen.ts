@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ReportRouteImport } from './routes/report'
 import { Route as RulesRouteImport } from './routes/rules'
+import { Route as SafetyRouteImport } from './routes/safety'
 import { Route as StaffRouteImport } from './routes/staff'
 
 const IndexRoute = IndexRouteImport.update({
@@ -29,6 +30,11 @@ const RulesRoute = RulesRouteImport.update({
   path: '/rules',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SafetyRoute = SafetyRouteImport.update({
+  id: '/safety',
+  path: '/safety',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const StaffRoute = StaffRouteImport.update({
   id: '/staff',
   path: '/staff',
@@ -39,12 +45,14 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/report': typeof ReportRoute
   '/rules': typeof RulesRoute
+  '/safety': typeof SafetyRoute
   '/staff': typeof StaffRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/report': typeof ReportRoute
   '/rules': typeof RulesRoute
+  '/safety': typeof SafetyRoute
   '/staff': typeof StaffRoute
 }
 export interface FileRoutesById {
@@ -52,20 +60,22 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/report': typeof ReportRoute
   '/rules': typeof RulesRoute
+  '/safety': typeof SafetyRoute
   '/staff': typeof StaffRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/report' | '/rules' | '/staff'
+  fullPaths: '/' | '/report' | '/rules' | '/safety' | '/staff'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/report' | '/rules' | '/staff'
-  id: '__root__' | '/' | '/report' | '/rules' | '/staff'
+  to: '/' | '/report' | '/rules' | '/safety' | '/staff'
+  id: '__root__' | '/' | '/report' | '/rules' | '/safety' | '/staff'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ReportRoute: typeof ReportRoute
   RulesRoute: typeof RulesRoute
+  SafetyRoute: typeof SafetyRoute
   StaffRoute: typeof StaffRoute
 }
 
@@ -92,6 +102,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RulesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/safety': {
+      id: '/safety'
+      path: '/safety'
+      fullPath: '/safety'
+      preLoaderRoute: typeof SafetyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/staff': {
       id: '/staff'
       path: '/staff'
@@ -106,6 +123,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ReportRoute: ReportRoute,
   RulesRoute: RulesRoute,
+  SafetyRoute: SafetyRoute,
   StaffRoute: StaffRoute,
 }
 export const routeTree = rootRouteImport
