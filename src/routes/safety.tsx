@@ -31,7 +31,6 @@ import {
   type HazardsFeedResponse,
 } from '../lib/hazards'
 import {
-  DEFAULT_ROUTE_BUFFER_METERS,
   computeRoute,
   findHazardsAlongRoute,
   formatAheadDistance,
@@ -175,11 +174,7 @@ function SafetyPage() {
 
   const routeMatches: RouteHazardMatch[] = useMemo(() => {
     if (!confirmedRoute || !feed?.hazards) return []
-    return findHazardsAlongRoute(
-      confirmedRoute.points,
-      feed.hazards,
-      DEFAULT_ROUTE_BUFFER_METERS,
-    )
+    return findHazardsAlongRoute(confirmedRoute.points, feed.hazards)
   }, [confirmedRoute, feed])
 
   // Fire ONE deduplicated native browser notification ONLY when the confirmed
@@ -514,9 +509,9 @@ function SafetyPage() {
                 liveAccuracyM={liveFix?.accuracyM}
               />
               <p className="mt-2 text-xs text-ink-3">
-                Showing verified hazards within {DEFAULT_ROUTE_BUFFER_METERS} m
-                of your route path. Unrelated hazards elsewhere in the city are
-                hidden.
+                Showing every verified hazard between your start location and
+                destination (no 100 m cap from the road line). Hazards outside
+                your trip area are hidden.
               </p>
             </div>
 
@@ -565,6 +560,7 @@ function SafetyPage() {
                           {sev === 'avoid' ? 'Avoid road' : 'Caution'} · {label}
                         </span>
                         <span className="font-mono text-[10px] font-semibold text-ink-2">
+                          {match.onRoad ? 'On road' : 'In route area'} ·{' '}
                           {formatAheadDistance(match.alongRouteKm)}
                         </span>
                       </div>

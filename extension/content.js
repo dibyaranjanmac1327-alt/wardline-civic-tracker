@@ -4,7 +4,7 @@
  */
 (() => {
   const DEFAULT_SERVER = 'https://civic-tracker.fly.dev'
-  const ROUTE_BUFFER_M = 100
+  const ON_ROAD_M = 100
   const EARTH_M_PER_DEG_LAT = 111320
   if (document.getElementById('wardline-maps-widget')) return
 
@@ -130,32 +130,54 @@
     }
   }
 
-  function findHazardsAlongRoute(routePoints, hazards, bufferM) {
+  function findHazardsAlongRoute(routePoints, hazards) {
     if (routePoints.length < 2 || hazards.length === 0) return []
+    const origin = routePoints[0]
+    const destination = routePoints[routePoints.length - 1]
+    const midpoint = {
+      lat: (origin.lat + destination.lat) / 2,
+      lng: (origin.lng + destination.lng) / 2,
+    }
+    const spanRadiusM = distanceMeters(origin, destination) / 2 + 50
+
+    let minLat = Infinity
+    let maxLat = -Infinity
+    let minLng = Infinity
+    let maxLng = -Infinity
     const cumM = [0]
-    for (let i = 1; i < routePoints.length; i++) {
-      cumM.push(cumM[i - 1] + distanceMeters(routePoints[i - 1], routePoints[i]))
+    for (let i = 0; i < routePoints.length; i++) {
+      const pt = routePoints[i]
+      if (pt.lat < minLat) minLat = pt.lat
+      if (pt.lat > maxLat) maxLat = pt.lat
+      if (pt.lng < minLng) minLng = pt.lng
+      if (pt.lng > maxLng) maxLng = pt.lng
+      if (i > 0) cumM.push(cumM[i - 1] + distanceMeters(routePoints[i - 1], pt))
     }
 
     const matches = []
     for (const hazard of hazards) {
-      if (!hazard?.location) continue
+      const loc = hazard?.location
+      if (!loc) continue
+      const inDiameter = distanceMeters(midpoint, loc) <= spanRadiusM
+      const inBbox =
+        loc.lat >= minLat && loc.lat <= maxLat && loc.lng >= minLng && loc.lng <= maxLng
+      if (!inDiameter && !inBbox) continue
+
       let bestDist = Infinity
       let bestAlong = 0
       for (let i = 0; i < routePoints.length - 1; i++) {
-        const res = pointToSegmentDistance(hazard.location, routePoints[i], routePoints[i + 1])
+        const res = pointToSegmentDistance(loc, routePoints[i], routePoints[i + 1])
         if (res.distanceM < bestDist) {
           bestDist = res.distanceM
           bestAlong = cumM[i] + res.t * (cumM[i + 1] - cumM[i])
         }
       }
-      if (bestDist <= bufferM) {
-        matches.push({
-          hazard,
-          distanceFromRouteM: Math.round(bestDist),
-          alongRouteKm: Number((bestAlong / 1000).toFixed(2)),
-        })
-      }
+      matches.push({
+        hazard,
+        distanceFromRouteM: Math.round(bestDist),
+        alongRouteKm: Number((bestAlong / 1000).toFixed(2)),
+        onRoad: bestDist <= ON_ROAD_M,
+      })
     }
     matches.sort((a, b) => a.alongRouteKm - b.alongRouteKm)
     return matches
@@ -247,11 +269,7 @@
       ])
       if (!res.ok) throw new Error('fetch failed')
       const data = await res.json()
-      const matches = findHazardsAlongRoute(
-        routePoints,
-        data.hazards || [],
-        ROUTE_BUFFER_M,
-      )
+      const matches = findHazardsAlongRoute(routePoints, data.hazards || [])
 
       if (matches.length === 0) {
         badge.textContent = 'Route clear'
@@ -285,7 +303,7 @@
 
       const itemsHtml = matches
         .slice(0, 5)
-        .map(({ hazard: h, alongRouteKm }) => {
+        .map(({ hazard: h, alongRouteKm, onRoad }) => {
           const tag =
             rainy && h.rainRisk
               ? 'Avoid in rain'
@@ -294,9 +312,10 @@
                 : h.baseSeverity === 'avoid'
                   ? 'Avoid road'
                   : 'Caution'
+          const place = onRoad ? 'On road' : 'Route area'
           return `
             <div class="wl-item">
-              <strong>${escapeText(tag)} · ${escapeText(formatAhead(alongRouteKm))}</strong>
+              <strong>${escapeText(tag)} · ${place} · ${escapeText(formatAhead(alongRouteKm))}</strong>
               <span>${escapeText(h.title)} — ${escapeText(h.drivingAdvice)}</span>
               <a href="${h.googleMapsUrl}" target="_blank" rel="noreferrer">Focus spot →</a>
             </div>
@@ -307,7 +326,7 @@
       body.innerHTML = `
         ${itemsHtml}
         <div class="wl-ftr">
-          <span>Only hazards on your route</span>
+          <span>Hazards between start &amp; destination</span>
           <a href="${server}/safety" target="_blank" rel="noreferrer">Full route view</a>
         </div>
       `

@@ -380,14 +380,18 @@ describe('destination-only route hazard matching', () => {
     expect(offset.t).toBeCloseTo(0.5, 2)
   })
 
-  it('alerts only for verified hazards along the selected route, ordered ahead', () => {
+  it('includes every verified hazard between start and destination without a 100 m cap', () => {
     const route = [
       { lat: 20.29, lng: 85.82 },
       { lat: 20.30, lng: 85.82 },
       { lat: 20.31, lng: 85.82 },
     ]
     const hazards = [
-      makeHazard('HZ-FAR', 20.30, 85.83), // ~1 km off route -> MUST be ignored
+      makeHazard('HZ-PAST', 20.35, 85.82), // far past destination -> excluded
+      makeHazard('HZ-BEHIND', 20.25, 85.82), // far behind origin -> excluded
+      makeHazard('HZ-MID-EAST', 20.30, 85.83, {
+        title: 'Waterlogging on parallel road',
+      }), // ~1 km east, between start & destination -> INCLUDED
       makeHazard('HZ-LATE', 20.308, 85.8202, {
         title: 'Dark streetlights',
         category: 'streetlight',
@@ -398,9 +402,16 @@ describe('destination-only route hazard matching', () => {
       }),
     ]
 
-    const matches = findHazardsAlongRoute(route, hazards, 100)
-    expect(matches.map((m) => m.hazard.id)).toEqual(['HZ-EARLY', 'HZ-LATE'])
+    const matches = findHazardsAlongRoute(route, hazards)
+    expect(matches.map((m) => m.hazard.id)).toEqual([
+      'HZ-EARLY',
+      'HZ-MID-EAST',
+      'HZ-LATE',
+    ])
+    expect(matches[0].onRoad).toBe(true)
+    expect(matches[1].onRoad).toBe(false)
     expect(matches[0].alongRouteKm).toBeLessThan(matches[1].alongRouteKm)
+    expect(matches[1].alongRouteKm).toBeLessThan(matches[2].alongRouteKm)
 
     expect(formatAheadDistance(0.32)).toBe('300 m ahead')
     expect(formatAheadDistance(2.44)).toBe('2.4 km ahead')

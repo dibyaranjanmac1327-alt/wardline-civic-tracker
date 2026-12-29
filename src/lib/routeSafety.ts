@@ -3,7 +3,7 @@ import { hasGoogleMapsApiKey, loadGoogleMapsJs } from './googleMaps'
 import { computeEffectiveSeverity, getConditionLabel, type PublicHazard } from './hazards'
 import type { GeoPoint } from './types'
 
-export const DEFAULT_ROUTE_BUFFER_METERS = 100
+export const ON_ROAD_THRESHOLD_METERS = 100
 
 export interface ComputedRoute {
   origin: GeoPoint
@@ -20,6 +20,8 @@ export interface RouteHazardMatch {
   distanceFromRouteM: number
   /** Distance in kilometers from the route start where the driver encounters this hazard. */
   alongRouteKm: number
+  /** True when the hazard sits directly on/beside the road polyline (<= 100 m). */
+  onRoad: boolean
 }
 
 const EARTH_M_PER_DEG_LAT = 111_320
@@ -61,34 +63,66 @@ export function pointToSegmentDistanceMeters(
 }
 
 /**
- * Returns only verified hazards that fall within `bufferMeters` of the selected
- * route polyline, ordered by how soon the driver will reach them (`alongRouteKm`).
+ * Returns every verified hazard located between the route start and destination
+ * (no 100 m cap from the road line), ordered by `alongRouteKm`.
+ *
+ * A hazard matches if it falls inside either:
+ * 1. The circle whose diameter is the start → destination line (plus a small 50 m
+ *    GPS pad at endpoints), or
+ * 2. The bounding rectangle enclosing the full road route polyline.
  */
 export function findHazardsAlongRoute(
   routePoints: GeoPoint[],
   hazards: PublicHazard[],
-  bufferMeters = DEFAULT_ROUTE_BUFFER_METERS,
+  maxOffRouteMeters?: number,
 ): RouteHazardMatch[] {
   if (routePoints.length < 2 || hazards.length === 0) return []
 
-  // Precompute cumulative route distance at each vertex (in meters)
+  const origin = routePoints[0]
+  const destination = routePoints[routePoints.length - 1]
+  const midpoint: GeoPoint = {
+    lat: (origin.lat + destination.lat) / 2,
+    lng: (origin.lng + destination.lng) / 2,
+  }
+  const spanRadiusM = distanceMeters(origin, destination) / 2 + 50
+
+  // Precompute route bounding box and cumulative route distance at each vertex
+  let minLat = Infinity
+  let maxLat = -Infinity
+  let minLng = Infinity
+  let maxLng = -Infinity
   const cumulativeM: number[] = [0]
-  for (let i = 1; i < routePoints.length; i++) {
-    cumulativeM.push(
-      cumulativeM[i - 1] + distanceMeters(routePoints[i - 1], routePoints[i]),
-    )
+  for (let i = 0; i < routePoints.length; i++) {
+    const pt = routePoints[i]
+    if (pt.lat < minLat) minLat = pt.lat
+    if (pt.lat > maxLat) maxLat = pt.lat
+    if (pt.lng < minLng) minLng = pt.lng
+    if (pt.lng > maxLng) maxLng = pt.lng
+    if (i > 0) {
+      cumulativeM.push(cumulativeM[i - 1] + distanceMeters(routePoints[i - 1], pt))
+    }
   }
 
   const matches: RouteHazardMatch[] = []
 
   for (const hazard of hazards) {
+    const loc = hazard.location
+    const inDiameterCircle = distanceMeters(midpoint, loc) <= spanRadiusM
+    const inRouteBbox =
+      loc.lat >= minLat &&
+      loc.lat <= maxLat &&
+      loc.lng >= minLng &&
+      loc.lng <= maxLng
+
+    if (!inDiameterCircle && !inRouteBbox) continue
+
     let bestDistM = Infinity
     let bestAlongM = 0
 
     for (let i = 0; i < routePoints.length - 1; i++) {
       const a = routePoints[i]
       const b = routePoints[i + 1]
-      const res = pointToSegmentDistanceMeters(hazard.location, a, b)
+      const res = pointToSegmentDistanceMeters(loc, a, b)
       if (res.distanceM < bestDistM) {
         bestDistM = res.distanceM
         const segLenM = cumulativeM[i + 1] - cumulativeM[i]
@@ -96,13 +130,14 @@ export function findHazardsAlongRoute(
       }
     }
 
-    if (bestDistM <= bufferMeters) {
-      matches.push({
-        hazard,
-        distanceFromRouteM: Math.round(bestDistM),
-        alongRouteKm: Number((bestAlongM / 1000).toFixed(2)),
-      })
-    }
+    if (maxOffRouteMeters != null && bestDistM > maxOffRouteMeters) continue
+
+    matches.push({
+      hazard,
+      distanceFromRouteM: Math.round(bestDistM),
+      alongRouteKm: Number((bestAlongM / 1000).toFixed(2)),
+      onRoad: bestDistM <= ON_ROAD_THRESHOLD_METERS,
+    })
   }
 
   matches.sort((a, b) => a.alongRouteKm - b.alongRouteKm)
