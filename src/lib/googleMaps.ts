@@ -27,6 +27,13 @@ export function googleDirectionsUrl(lat: number, lng: number): string {
   return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`
 }
 
+export function googleRouteDirectionsUrl(
+  origin: { lat: number; lng: number },
+  destination: { lat: number; lng: number },
+): string {
+  return `https://www.google.com/maps/dir/?api=1&origin=${origin.lat},${origin.lng}&destination=${destination.lat},${destination.lng}&travelmode=driving`
+}
+
 let loadPromise: Promise<GoogleMapsNamespace> | null = null
 
 export interface GoogleLatLng {
@@ -64,6 +71,27 @@ export interface GoogleMapsNamespace {
   }
   InfoWindow: new (opts: { content: string }) => {
     open: (opts: { map: GoogleMapInstance; anchor: GoogleMarkerInstance }) => void
+  }
+  DirectionsService?: new () => {
+    route: (
+      req: {
+        origin: { lat: number; lng: number }
+        destination: { lat: number; lng: number }
+        travelMode: string
+      },
+      cb: (
+        res: {
+          routes?: Array<{
+            overview_path?: GoogleLatLng[]
+            legs?: Array<{
+              distance?: { value?: number }
+              duration?: { value?: number }
+            }>
+          }>
+        } | null,
+        status: string,
+      ) => void,
+    ) => void
   }
   SymbolPath: { CIRCLE: unknown }
 }

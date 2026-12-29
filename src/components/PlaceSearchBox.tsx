@@ -6,21 +6,39 @@ import type { GeoPoint } from '../lib/types'
 interface PlaceSearchBoxProps {
   bias?: GeoPoint
   placeholder?: string
+  ariaLabel?: string
+  selectedLabel?: string
   onSelectPlace: (place: PlaceSuggestion) => void
+  onClear?: () => void
 }
 
 export function PlaceSearchBox({
   bias,
   placeholder = 'Search any street, landmark, area, or city…',
+  ariaLabel = 'Search location or place name',
+  selectedLabel,
   onSelectPlace,
+  onClear,
 }: PlaceSearchBoxProps) {
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(selectedLabel ?? '')
   const [results, setResults] = useState<PlaceSuggestion[]>([])
   const [loading, setLoading] = useState(false)
   const [open, setOpen] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
+  const skipNextSearchRef = useRef(false)
 
   useEffect(() => {
+    if (selectedLabel == null) return
+    skipNextSearchRef.current = true
+    setQuery(selectedLabel)
+    setOpen(false)
+  }, [selectedLabel])
+
+  useEffect(() => {
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false
+      return
+    }
     const q = query.trim()
     if (q.length < 3) {
       setResults([])
@@ -61,7 +79,7 @@ export function PlaceSearchBox({
             if (results.length > 0) setOpen(true)
           }}
           placeholder={placeholder}
-          aria-label="Search location or place name"
+          aria-label={ariaLabel}
           className="w-full rounded-xl border border-line bg-card py-2 pl-9 pr-9 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none"
         />
         {loading ? (
@@ -74,6 +92,7 @@ export function PlaceSearchBox({
                 setQuery('')
                 setResults([])
                 setOpen(false)
+                onClear?.()
               }}
               aria-label="Clear location search"
               className="absolute right-2.5 top-2 rounded-full p-0.5 text-ink-3 hover:text-ink"

@@ -10,11 +10,13 @@ import {
 import {
   googleDirectionsUrl,
   googleEmbedUrl,
+  googleRouteDirectionsUrl,
   hasGoogleMapsApiKey,
   loadGoogleMapsJs,
   type GoogleMapInstance,
   type GoogleMapsNamespace,
 } from '../lib/googleMaps'
+import { fitBoundsForPoints } from '../lib/routeSafety'
 import { getSlaSnapshot } from '../lib/routing'
 import { WARDS } from '../lib/seed'
 import type { GeoPoint, Issue } from '../lib/types'
@@ -50,6 +52,9 @@ interface WardMapProps {
   initialZoom?: number
   defaultView?: MapViewMode
   highlightLinks?: Array<{ a: GeoPoint; b: GeoPoint }>
+  routePath?: GeoPoint[]
+  routeOrigin?: GeoPoint | null
+  routeDestination?: GeoPoint | null
   compact?: boolean
 }
 
@@ -65,6 +70,9 @@ export function WardMap({
   initialZoom = 15,
   defaultView = 'google',
   highlightLinks = [],
+  routePath = [],
+  routeOrigin,
+  routeDestination,
   compact = false,
 }: WardMapProps) {
   const H = compact ? 320 : 410
@@ -84,8 +92,24 @@ export function WardMap({
   const gmapsNsRef = useRef<GoogleMapsNamespace | null>(null)
   const overlaysRef = useRef<Array<{ setMap: (m: null) => void }>>([])
   const prevFocusRef = useRef<string>('')
+  const prevRouteRef = useRef<string>('')
 
   const activePoint = focusCenter ?? pickedLocation ?? liveLocation ?? center
+
+  // Fit map bounds automatically when a route path changes
+  useEffect(() => {
+    if (!routePath || routePath.length < 2) return
+    const first = routePath[0]
+    const last = routePath[routePath.length - 1]
+    const key = `${first.lat.toFixed(4)},${first.lng.toFixed(4)}->${last.lat.toFixed(4)},${last.lng.toFixed(4)}:${routePath.length}`
+    if (key === prevRouteRef.current) return
+    prevRouteRef.current = key
+    const fitted = fitBoundsForPoints(routePath, W, H)
+    setCenter(fitted.center)
+    setZoom(fitted.zoom)
+    gmapRef.current?.setCenter(fitted.center)
+    gmapRef.current?.setZoom(fitted.zoom)
+  }, [routePath, H])
 
   // Re-center whenever the caller explicitly shifts focus (GPS fix, search result, ward jump)
   useEffect(() => {
@@ -165,6 +189,56 @@ export function WardMap({
         map,
       })
       overlaysRef.current.push(line)
+    }
+
+    if (routePath && routePath.length >= 2) {
+      const routeLine = new gmaps.Polyline({
+        path: routePath,
+        geodesic: true,
+        strokeColor: '#0284c7',
+        strokeOpacity: 0.92,
+        strokeWeight: 5,
+        map,
+      })
+      overlaysRef.current.push(routeLine)
+    }
+
+    if (routeOrigin) {
+      overlaysRef.current.push(
+        new gmaps.Marker({
+          position: routeOrigin,
+          map,
+          title: 'Start location',
+          label: { text: 'A', color: '#fff', fontWeight: '700', fontSize: '11px' },
+          icon: {
+            path: gmaps.SymbolPath.CIRCLE,
+            scale: 10,
+            fillColor: '#0d5c4d',
+            fillOpacity: 1,
+            strokeColor: '#fff',
+            strokeWeight: 2.5,
+          },
+        }),
+      )
+    }
+
+    if (routeDestination) {
+      overlaysRef.current.push(
+        new gmaps.Marker({
+          position: routeDestination,
+          map,
+          title: 'Destination',
+          label: { text: 'B', color: '#fff', fontWeight: '700', fontSize: '11px' },
+          icon: {
+            path: gmaps.SymbolPath.CIRCLE,
+            scale: 10,
+            fillColor: '#1d4ed8',
+            fillOpacity: 1,
+            strokeColor: '#fff',
+            strokeWeight: 2.5,
+          },
+        }),
+      )
     }
 
     for (const iss of issues) {
@@ -253,6 +327,9 @@ export function WardMap({
     liveAccuracyM,
     pickedLocation,
     highlightLinks,
+    routePath,
+    routeOrigin,
+    routeDestination,
     onSelectIssue,
   ])
 
@@ -348,12 +425,18 @@ export function WardMap({
         </div>
 
         <a
-          href={googleDirectionsUrl(activePoint.lat, activePoint.lng)}
+          href={
+            routeOrigin && routeDestination
+              ? googleRouteDirectionsUrl(routeOrigin, routeDestination)
+              : googleDirectionsUrl(activePoint.lat, activePoint.lng)
+          }
           target="_blank"
           rel="noreferrer"
           className="inline-flex items-center gap-1 rounded-full border border-line bg-paper px-2.5 py-1 font-mono text-[10px] font-semibold text-brand hover:border-brand"
         >
-          Open in Google Maps
+          {routeOrigin && routeDestination
+            ? 'Open route in Google Maps'
+            : 'Open in Google Maps'}
           <ExternalLink className="h-3 w-3" />
         </a>
       </div>
@@ -442,6 +525,23 @@ export function WardMap({
                     onError={() => setTileErrors((n) => n + 1)}
                   />
                 ))}
+
+              {routePath && routePath.length >= 2 && (
+                <polyline
+                  points={routePath
+                    .map((pt) => {
+                      const p = project(pt)
+                      return `${p.x.toFixed(1)},${p.y.toFixed(1)}`
+                    })
+                    .join(' ')}
+                  fill="none"
+                  stroke="#0284c7"
+                  strokeWidth="5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeOpacity="0.9"
+                />
+              )}
 
               {highlightLinks.map((link, idx) => {
                 const p1 = project(link.a)
@@ -558,6 +658,38 @@ export function WardMap({
                   )
                 })()}
 
+              {routeOrigin &&
+                (() => {
+                  const p = project(routeOrigin)
+                  if (p.x < -30 || p.x > W + 30 || p.y < -30 || p.y > H + 30) {
+                    return null
+                  }
+                  return (
+                    <g transform={`translate(${p.x}, ${p.y})`} pointerEvents="none">
+                      <circle r="11" fill="#0d5c4d" stroke="#fff" strokeWidth="2.5" />
+                      <text y="4" textAnchor="middle" className="fill-white font-mono text-[10px] font-bold">
+                        A
+                      </text>
+                    </g>
+                  )
+                })()}
+
+              {routeDestination &&
+                (() => {
+                  const p = project(routeDestination)
+                  if (p.x < -30 || p.x > W + 30 || p.y < -30 || p.y > H + 30) {
+                    return null
+                  }
+                  return (
+                    <g transform={`translate(${p.x}, ${p.y})`} pointerEvents="none">
+                      <circle r="11" fill="#1d4ed8" stroke="#fff" strokeWidth="2.5" />
+                      <text y="4" textAnchor="middle" className="fill-white font-mono text-[10px] font-bold">
+                        B
+                      </text>
+                    </g>
+                  )
+                })()}
+
               {pickedLocation &&
                 (() => {
                   const p = project(pickedLocation)
@@ -601,6 +733,12 @@ export function WardMap({
             <LegendDot color="var(--status-good)" label="On track" />
             <LegendDot color="var(--status-warning)" label="SLA warning" />
             <LegendDot color="var(--status-critical)" label="Overdue" />
+            {routePath && routePath.length >= 2 && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-1 w-4 rounded-full bg-sky-600" />
+                Selected route
+              </span>
+            )}
             <span className="inline-flex items-center gap-1.5">
               <span className="h-0.5 w-4 border-t-2 border-dashed border-accent" />
               Duplicate link

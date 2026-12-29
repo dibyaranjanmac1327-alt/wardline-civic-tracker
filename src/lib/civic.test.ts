@@ -16,8 +16,23 @@ import {
   resolveWardForLocation,
   worldPxToLatLng,
 } from './geolocation'
-import { googleDirectionsUrl, googleEmbedUrl } from './googleMaps'
-import { computeEffectiveSeverity, getConditionLabel } from './hazards'
+import {
+  googleDirectionsUrl,
+  googleEmbedUrl,
+  googleRouteDirectionsUrl,
+} from './googleMaps'
+import {
+  computeEffectiveSeverity,
+  getConditionLabel,
+  type PublicHazard,
+} from './hazards'
+import {
+  findHazardsAlongRoute,
+  fitBoundsForPoints,
+  formatAheadDistance,
+  formatRouteAlertMessage,
+  pointToSegmentDistanceMeters,
+} from './routeSafety'
 import { DEFAULT_RULES, computeSlaDueAt, getSlaSnapshot, resolveRule } from './routing'
 import { WARDS, createSeedState } from './seed'
 import {
@@ -319,5 +334,88 @@ describe('verified road safety hazard severity', () => {
 
     const light = { category: 'streetlight' as const, baseSeverity: 'caution' as const, rainRisk: false, nightRisk: true }
     expect(getConditionLabel(light, { rainy: false, night: true })).toBe('No lights — caution at night')
+  })
+})
+
+describe('destination-only route hazard matching', () => {
+  const makeHazard = (
+    id: string,
+    lat: number,
+    lng: number,
+    overrides: Partial<PublicHazard> = {},
+  ): PublicHazard => ({
+    id,
+    title: `Hazard ${id}`,
+    category: 'pothole',
+    address: 'Test road',
+    ward: 'W-04',
+    location: { lat, lng },
+    status: 'open',
+    department: 'Roads & Drainage',
+    reportCount: 2,
+    verifiedAt: new Date().toISOString(),
+    drivingAdvice: 'Slow down ahead.',
+    rainRisk: true,
+    nightRisk: true,
+    baseSeverity: 'caution',
+    googleMapsUrl: `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`,
+    ...overrides,
+  })
+
+  it('computes accurate perpendicular distance from a point to a road segment', () => {
+    const a = { lat: 20.29, lng: 85.82 }
+    const b = { lat: 20.31, lng: 85.82 }
+    // On the segment midpoint -> ~0 m
+    expect(
+      pointToSegmentDistanceMeters({ lat: 20.30, lng: 85.82 }, a, b).distanceM,
+    ).toBeLessThan(1)
+    // ~0.0005 deg east at 20.3N is ~52 m off the route
+    const offset = pointToSegmentDistanceMeters(
+      { lat: 20.30, lng: 85.8205 },
+      a,
+      b,
+    )
+    expect(offset.distanceM).toBeGreaterThan(45)
+    expect(offset.distanceM).toBeLessThan(60)
+    expect(offset.t).toBeCloseTo(0.5, 2)
+  })
+
+  it('alerts only for verified hazards along the selected route, ordered ahead', () => {
+    const route = [
+      { lat: 20.29, lng: 85.82 },
+      { lat: 20.30, lng: 85.82 },
+      { lat: 20.31, lng: 85.82 },
+    ]
+    const hazards = [
+      makeHazard('HZ-FAR', 20.30, 85.83), // ~1 km off route -> MUST be ignored
+      makeHazard('HZ-LATE', 20.308, 85.8202, {
+        title: 'Dark streetlights',
+        category: 'streetlight',
+        rainRisk: false,
+      }),
+      makeHazard('HZ-EARLY', 20.293, 85.8201, {
+        title: 'Deep pothole near crossing',
+      }),
+    ]
+
+    const matches = findHazardsAlongRoute(route, hazards, 100)
+    expect(matches.map((m) => m.hazard.id)).toEqual(['HZ-EARLY', 'HZ-LATE'])
+    expect(matches[0].alongRouteKm).toBeLessThan(matches[1].alongRouteKm)
+
+    expect(formatAheadDistance(0.32)).toBe('300 m ahead')
+    expect(formatAheadDistance(2.44)).toBe('2.4 km ahead')
+    expect(
+      formatRouteAlertMessage(matches[0], { rainy: true, night: false }),
+    ).toContain('Avoid road · Avoid in rain: Deep pothole near crossing')
+    expect(
+      googleRouteDirectionsUrl(route[0], route[2]),
+    ).toBe(
+      'https://www.google.com/maps/dir/?api=1&origin=20.29,85.82&destination=20.31,85.82&travelmode=driving',
+    )
+
+    const bounds = fitBoundsForPoints(route)
+    expect(bounds.center.lat).toBeCloseTo(20.30, 3)
+    expect(bounds.zoom).toBeGreaterThanOrEqual(11)
+    expect(bounds.zoom).toBeLessThanOrEqual(17)
   })
 })
