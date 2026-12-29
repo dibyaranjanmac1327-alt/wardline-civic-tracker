@@ -582,6 +582,14 @@ export interface MyReportSummary {
   slaDueAt: string | null
 }
 
+export interface AdminUserSummary {
+  id: string
+  name: string
+  email: string
+  role: 'resident' | 'staff' | 'admin'
+  createdAt: string
+}
+
 /* ---------------- React Context backed by shared server API ---------------- */
 
 interface CivicContextValue {
@@ -667,6 +675,12 @@ interface CivicContextValue {
     patch: Partial<Omit<DepartmentRule, 'category'>>,
   ) => Promise<void>
   reapplyRulesToOpen: () => Promise<void>
+  fetchUsers: () => Promise<{ ok: boolean; users: AdminUserSummary[]; error?: string }>
+  adminResetUserPassword: (
+    userId: string,
+    newPassword: string,
+  ) => Promise<{ ok: boolean; error?: string }>
+  adminDeleteUser: (userId: string) => Promise<{ ok: boolean; error?: string }>
   resetDemo: () => Promise<{ ok: boolean; error?: string }>
 }
 
@@ -1149,6 +1163,65 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
           credentials: 'same-origin',
         })
         if (res.ok) applyStaffResponse(await res.json())
+      },
+      fetchUsers: async () => {
+        try {
+          const res = await fetch('/api/staff/users', {
+            credentials: 'same-origin',
+          })
+          const data = (await res.json().catch(() => ({}))) as {
+            users?: AdminUserSummary[]
+            error?: string
+          }
+          if (!res.ok || !Array.isArray(data.users)) {
+            return {
+              ok: false,
+              users: [],
+              error: data.error || 'Could not load accounts.',
+            }
+          }
+          return { ok: true, users: data.users }
+        } catch {
+          return { ok: false, users: [], error: 'Network error loading accounts.' }
+        }
+      },
+      adminResetUserPassword: async (userId, newPassword) => {
+        try {
+          const res = await fetch(
+            `/api/staff/users/${encodeURIComponent(userId)}/reset-password`,
+            {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              credentials: 'same-origin',
+              body: JSON.stringify({ newPassword }),
+            },
+          )
+          const data = (await res.json().catch(() => ({}))) as { error?: string }
+          if (!res.ok) {
+            return { ok: false, error: data.error || 'Could not reset password.' }
+          }
+          return { ok: true }
+        } catch {
+          return { ok: false, error: 'Network error resetting password.' }
+        }
+      },
+      adminDeleteUser: async (userId) => {
+        try {
+          const res = await fetch(
+            `/api/staff/users/${encodeURIComponent(userId)}`,
+            {
+              method: 'DELETE',
+              credentials: 'same-origin',
+            },
+          )
+          const data = (await res.json().catch(() => ({}))) as { error?: string }
+          if (!res.ok) {
+            return { ok: false, error: data.error || 'Could not delete account.' }
+          }
+          return { ok: true }
+        } catch {
+          return { ok: false, error: 'Network error deleting account.' }
+        }
       },
       resetDemo: async () => {
         const res = await fetch('/api/staff/reset', {

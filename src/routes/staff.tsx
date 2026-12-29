@@ -4,6 +4,7 @@ import {
   ExternalLink,
   GitMerge,
   History,
+  KeyRound,
   LocateFixed,
   LogOut,
   MapPin,
@@ -14,6 +15,7 @@ import {
   Split,
   Trash2,
   Undo2,
+  Users,
   X,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -45,17 +47,20 @@ import {
   getSlaSnapshot,
 } from '../lib/routing'
 import { WARDS } from '../lib/seed'
-import { useCivicStore } from '../lib/store'
+import { useCivicStore, type AdminUserSummary } from '../lib/store'
 import type { GeoPoint, IssueCategory, IssueStatus, Priority } from '../lib/types'
 
-type StaffTab = 'issues' | 'moderation' | 'map'
+type StaffTab = 'issues' | 'moderation' | 'map' | 'accounts'
 
 export const Route = createFileRoute('/staff')({
   validateSearch: (
     s: Record<string, unknown>,
   ): { tab?: StaffTab; issue?: string } => ({
     tab:
-      s.tab === 'moderation' || s.tab === 'map' || s.tab === 'issues'
+      s.tab === 'moderation' ||
+      s.tab === 'map' ||
+      s.tab === 'issues' ||
+      s.tab === 'accounts'
         ? (s.tab as StaffTab)
         : undefined,
     issue: typeof s.issue === 'string' ? s.issue : undefined,
@@ -100,6 +105,9 @@ function StaffPage() {
     purgeResolvedIssues,
     dismissPair,
     restorePair,
+    fetchUsers,
+    adminResetUserPassword,
+    adminDeleteUser,
     resetDemo,
   } = useCivicStore()
   const { toast, show } = useToast()
@@ -119,6 +127,20 @@ function StaffPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [confirmPurge, setConfirmPurge] = useState(false)
   const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [usersList, setUsersList] = useState<AdminUserSummary[]>([])
+  const [usersLoading, setUsersLoading] = useState(false)
+  const [resetTargetId, setResetTargetId] = useState<string | null>(null)
+  const [newUserPassword, setNewUserPassword] = useState('')
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (tab !== 'accounts' || auth.user?.role !== 'admin') return
+    setUsersLoading(true)
+    void fetchUsers().then((res) => {
+      if (res.ok) setUsersList(res.users)
+      setUsersLoading(false)
+    })
+  }, [tab, auth.user?.role, fetchUsers])
 
   useEffect(() => {
     if (search.tab) setTab(search.tab)
@@ -477,6 +499,9 @@ function StaffPage() {
               label: `Moderation queue (${pendingReviewCount} awaiting review)`,
             },
             { id: 'map', label: 'Ward map & SLA' },
+            ...(isAdmin
+              ? [{ id: 'accounts' as const, label: 'Accounts' }]
+              : []),
           ] as const
         ).map((t) => (
           <button
@@ -1324,6 +1349,176 @@ function StaffPage() {
             controls.
           </p>
         </div>
+      )}
+
+      {/* TAB: ACCOUNTS (Admin only) */}
+      {tab === 'accounts' && isAdmin && (
+        <section className="mt-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="flex items-center gap-2 font-display text-2xl">
+                <Users className="h-5 w-5 text-brand" />
+                Registered accounts ({usersList.length})
+              </h2>
+              <p className="text-xs text-ink-2">
+                Admin-only view. Reset a forgotten password or remove a test
+                account. Password hashes are never sent to the browser.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setUsersLoading(true)
+                void fetchUsers().then((res) => {
+                  if (res.ok) setUsersList(res.users)
+                  setUsersLoading(false)
+                })
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-3.5 py-1.5 text-xs font-semibold text-ink-2 hover:border-brand hover:text-brand"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Refresh list
+            </button>
+          </div>
+
+          {usersLoading ? (
+            <p className="rounded-2xl border border-line bg-card p-6 text-sm text-ink-2">
+              Loading accounts…
+            </p>
+          ) : usersList.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-line bg-card p-8 text-center text-sm text-ink-2">
+              No registered resident or staff accounts yet. Anyone can create
+              one using the <strong>Sign in</strong> button in the header.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {usersList.map((u) => (
+                <article
+                  key={u.id}
+                  className="rounded-2xl border border-line bg-card p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-ink">{u.name}</span>
+                        <span className="rounded-full bg-brand-tint px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-brand">
+                          {u.role}
+                        </span>
+                        <span className="font-mono text-[10px] text-ink-3">
+                          {u.id}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 font-mono text-xs text-ink-2">
+                        {u.email} · joined {formatShortTime(u.createdAt)}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetTargetId(resetTargetId === u.id ? null : u.id)
+                          setNewUserPassword('')
+                          setConfirmDeleteUserId(null)
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-brand/40 bg-brand-tint/60 px-3.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand-tint"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        Reset password
+                      </button>
+
+                      {confirmDeleteUserId === u.id ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void adminDeleteUser(u.id).then((res) => {
+                                setConfirmDeleteUserId(null)
+                                if (!res.ok) {
+                                  show(res.error || 'Could not delete account.')
+                                  return
+                                }
+                                setUsersList((prev) =>
+                                  prev.filter((x) => x.id !== u.id),
+                                )
+                                show(`Deleted account ${u.email}.`)
+                              })
+                            }}
+                            className="rounded-full bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+                          >
+                            Confirm delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteUserId(null)}
+                            className="rounded-full border border-line bg-paper px-3 py-1.5 text-xs font-semibold text-ink-2"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteUserId(u.id)
+                            setResetTargetId(null)
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-500/20 dark:text-red-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {resetTargetId === u.id && (
+                    <form
+                      className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        void adminResetUserPassword(u.id, newUserPassword).then(
+                          (res) => {
+                            if (!res.ok) {
+                              show(res.error || 'Could not reset password.')
+                              return
+                            }
+                            setResetTargetId(null)
+                            setNewUserPassword('')
+                            show(`Password reset for ${u.email}.`)
+                          },
+                        )
+                      }}
+                    >
+                      <input
+                        type="password"
+                        value={newUserPassword}
+                        onChange={(e) => setNewUserPassword(e.target.value)}
+                        placeholder="Enter new password (min 6 chars)"
+                        minLength={6}
+                        required
+                        className="min-w-0 flex-1 rounded-xl border border-line bg-paper px-3 py-2 text-xs text-ink"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white dark:text-[#0e1312]"
+                      >
+                        Set new password
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setResetTargetId(null)}
+                        className="rounded-full border border-line bg-paper px-3 py-2 text-xs font-semibold text-ink-2"
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
       )}
 
       <Toast toast={toast} />

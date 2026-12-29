@@ -23,6 +23,7 @@ export function AuthCard({
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(true)
   const [error, setError] = useState('')
+  const [showForgot, setShowForgot] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [demoLoading, setDemoLoading] = useState(false)
 
@@ -189,15 +190,41 @@ export function AuthCard({
           />
         </label>
 
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-2">
-          <input
-            type="checkbox"
-            checked={remember}
-            onChange={(e) => setRemember(e.target.checked)}
-            className="h-4 w-4 rounded border-line accent-brand"
-          />
-          Keep me signed in on this device (30 days)
-        </label>
+        <div className="flex items-center justify-between gap-2 text-xs text-ink-2">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => setRemember(e.target.checked)}
+              className="h-4 w-4 rounded border-line accent-brand"
+            />
+            Keep me signed in (30 days)
+          </label>
+          {mode === 'signin' && (
+            <button
+              type="button"
+              onClick={() => setShowForgot((v) => !v)}
+              className="shrink-0 font-semibold text-brand hover:underline"
+            >
+              Forgot password?
+            </button>
+          )}
+        </div>
+
+        {mode === 'signin' && showForgot && (
+          <p className="rounded-xl border border-brand/25 bg-brand-tint/45 px-3 py-2.5 text-xs text-ink-2">
+            Passwords are securely hashed and can’t be emailed automatically.
+            Ask the admin (or email{' '}
+            <a
+              href="mailto:dibyaranjan1327@gmail.com"
+              className="font-semibold text-brand hover:underline"
+            >
+              dibyaranjan1327@gmail.com
+            </a>
+            ) to reset your password from{' '}
+            <strong className="text-ink">Staff desk → Accounts</strong>.
+          </p>
+        )}
       </div>
 
       {error && (

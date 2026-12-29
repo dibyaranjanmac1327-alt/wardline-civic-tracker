@@ -1482,6 +1482,65 @@ export async function handleApiRequest(req, res) {
         }), true
       }
 
+      if (req.method === 'GET' && pathname === '/api/staff/users') {
+        if (session.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Only admin can manage user accounts.' }), true
+        }
+        const latestDb = loadDb()
+        const users = (latestDb.users || []).map((u) => ({
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          role: u.role,
+          createdAt: u.createdAt,
+        }))
+        return sendJson(res, 200, { users }), true
+      }
+
+      if (req.method === 'POST' && /^\/api\/staff\/users\/[^/]+\/reset-password\/?$/.test(pathname)) {
+        if (session.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Only admin can reset user passwords.' }), true
+        }
+        const match = pathname.match(/^\/api\/staff\/users\/([^/]+)\/reset-password\/?$/)
+        const userId = decodeURIComponent(match?.[1] || '')
+        const body = await readJsonBody(req)
+        const newPassword = String(body.newPassword || '')
+        if (newPassword.length < 6) {
+          return sendJson(res, 400, { error: 'New password must be at least 6 characters.' }), true
+        }
+        const latestDb = loadDb()
+        const found = (latestDb.users || []).find((u) => u.id === userId)
+        if (!found) return sendJson(res, 404, { error: 'User account not found.' }), true
+        const { salt, hash } = hashPassword(newPassword)
+        const updatedUser = { ...found, passwordSalt: salt, passwordHash: hash }
+        const next = {
+          ...latestDb,
+          users: latestDb.users.map((u) => (u.id === userId ? updatedUser : u)),
+        }
+        saveDb(next)
+        return sendJson(res, 200, {
+          ok: true,
+          user: { id: updatedUser.id, name: updatedUser.name, email: updatedUser.email, role: updatedUser.role, createdAt: updatedUser.createdAt },
+        }), true
+      }
+
+      if (req.method === 'DELETE' && /^\/api\/staff\/users\/[^/]+\/?$/.test(pathname)) {
+        if (session.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Only admin can delete user accounts.' }), true
+        }
+        const match = pathname.match(/^\/api\/staff\/users\/([^/]+)\/?$/)
+        const userId = decodeURIComponent(match?.[1] || '')
+        const latestDb = loadDb()
+        const found = (latestDb.users || []).find((u) => u.id === userId)
+        if (!found) return sendJson(res, 404, { error: 'User account not found.' }), true
+        const next = {
+          ...latestDb,
+          users: latestDb.users.filter((u) => u.id !== userId),
+        }
+        saveDb(next)
+        return sendJson(res, 200, { ok: true, removedId: userId }), true
+      }
+
       if (req.method === 'POST' && pathname === '/api/staff/reset') {
         if (session.role !== 'admin') {
           return sendJson(res, 403, { error: 'Only full admin staff can restore sample data.' }), true
