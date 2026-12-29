@@ -920,6 +920,7 @@ export async function handleApiRequest(req, res) {
 
     if (req.method === 'POST' && pathname === '/api/auth/register') {
       const body = await readJsonBody(req)
+      const latestDb = loadDb()
       const name = String(body.name || '').trim()
       const email = String(body.email || '').trim().toLowerCase()
       const password = String(body.password || '')
@@ -938,13 +939,13 @@ export async function handleApiRequest(req, res) {
       if (email === STAFF_USERNAME.toLowerCase() || email === 'demo-staff') {
         return sendJson(res, 409, { error: 'That username is reserved. Please choose another.' }), true
       }
-      if (db.users.some((u) => u.email === email)) {
+      if (latestDb.users.some((u) => u.email === email)) {
         return sendJson(res, 409, { error: 'An account with this email/username already exists.' }), true
       }
 
       const { salt, hash } = hashPassword(password)
       const user = {
-        id: `USR-${db.seq.user}`,
+        id: `USR-${latestDb.seq.user}`,
         name,
         email,
         role,
@@ -953,9 +954,9 @@ export async function handleApiRequest(req, res) {
         createdAt: new Date().toISOString(),
       }
       saveDb({
-        ...db,
-        users: [...db.users, user],
-        seq: { ...db.seq, user: db.seq.user + 1 },
+        ...latestDb,
+        users: [...latestDb.users, user],
+        seq: { ...latestDb.seq, user: latestDb.seq.user + 1 },
       })
 
       const ttlMs = remember ? REMEMBER_TTL_MS : SESSION_TTL_MS

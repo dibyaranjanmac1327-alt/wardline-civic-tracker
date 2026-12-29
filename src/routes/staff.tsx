@@ -129,6 +129,7 @@ function StaffPage() {
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [usersList, setUsersList] = useState<AdminUserSummary[]>([])
   const [usersLoading, setUsersLoading] = useState(false)
+  const [usersError, setUsersError] = useState<string | null>(null)
   const [resetTargetId, setResetTargetId] = useState<string | null>(null)
   const [newUserPassword, setNewUserPassword] = useState('')
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null)
@@ -136,8 +137,10 @@ function StaffPage() {
   useEffect(() => {
     if (tab !== 'accounts' || auth.user?.role !== 'admin') return
     setUsersLoading(true)
+    setUsersError(null)
     void fetchUsers().then((res) => {
       if (res.ok) setUsersList(res.users)
+      else setUsersError(res.error || 'Could not load registered accounts.')
       setUsersLoading(false)
     })
   }, [tab, auth.user?.role, fetchUsers])
@@ -1369,8 +1372,10 @@ function StaffPage() {
               type="button"
               onClick={() => {
                 setUsersLoading(true)
+                setUsersError(null)
                 void fetchUsers().then((res) => {
                   if (res.ok) setUsersList(res.users)
+                  else setUsersError(res.error || 'Could not load registered accounts.')
                   setUsersLoading(false)
                 })
               }}
@@ -1380,6 +1385,12 @@ function StaffPage() {
               Refresh list
             </button>
           </div>
+
+          {usersError && (
+            <p className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-300">
+              {usersError}
+            </p>
+          )}
 
           {usersLoading ? (
             <p className="rounded-2xl border border-line bg-card p-6 text-sm text-ink-2">
