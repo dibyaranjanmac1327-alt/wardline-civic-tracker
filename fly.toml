@@ -13,6 +13,7 @@ primary_region = 'sin'
   HOST = '0.0.0.0'
   NODE_ENV = 'production'
   PORT = '3000'
+  WARDLINE_DB_PATH = '/data/wardline-db.json'
 
 [http_service]
   internal_port = 3000
@@ -21,6 +22,10 @@ primary_region = 'sin'
   auto_start_machines = true
   min_machines_running = 0
   processes = ['app']
+
+[mounts]
+  source = 'wardline_data'
+  destination = '/data'
 
 [[vm]]
   memory = '512mb'
