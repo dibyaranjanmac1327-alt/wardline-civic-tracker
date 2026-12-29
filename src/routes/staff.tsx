@@ -116,6 +116,9 @@ function StaffPage() {
   const [noteText, setNoteText] = useState('')
   const [adviceDraft, setAdviceDraft] = useState('')
   const [mapFocus, setMapFocus] = useState<GeoPoint | null>(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [confirmPurge, setConfirmPurge] = useState(false)
+  const [busyKey, setBusyKey] = useState<string | null>(null)
 
   useEffect(() => {
     if (search.tab) setTab(search.tab)
@@ -129,6 +132,7 @@ function StaffPage() {
     state.issues.find((i) => i.id === selectedId) ?? state.issues[0] ?? null
 
   useEffect(() => {
+    setConfirmDeleteId(null)
     if (!selectedIssue) return
     setAdviceDraft(
       selectedIssue.drivingAdvice ||
@@ -234,9 +238,64 @@ function StaffPage() {
 
   const handleAddNote = async () => {
     if (!selectedIssue || !noteText.trim()) return
-    await updateIssue(selectedIssue.id, {}, noteText.trim())
+    const res = await updateIssue(selectedIssue.id, {}, noteText.trim())
+    if (!res.ok) {
+      show(res.error || 'Could not save audit note.')
+      return
+    }
     setNoteText('')
     show(`Added audit note to ${selectedIssue.id}.`)
+  }
+
+  const handleFieldUpdate = async (
+    issueId: string,
+    patch: Parameters<typeof updateIssue>[1],
+    okMessage: string,
+  ) => {
+    setBusyKey(`update-${issueId}`)
+    const res = await updateIssue(issueId, patch)
+    setBusyKey(null)
+    if (!res.ok) {
+      show(res.error || 'Could not update issue.')
+      return
+    }
+    show(okMessage)
+  }
+
+  const handleConfirmDeleteIssue = async (issueId: string) => {
+    setBusyKey(`delete-${issueId}`)
+    const res = await deleteResolvedIssue(issueId)
+    setBusyKey(null)
+    setConfirmDeleteId(null)
+    if (!res.ok) {
+      show(res.error || 'Could not remove issue from server.')
+      return
+    }
+    if (selectedId === issueId) {
+      const nextRemaining = state.issues.find((i) => i.id !== issueId)
+      setSelectedId(nextRemaining?.id ?? '')
+    }
+    show(
+      `Removed ${issueId} (${res.removedReports ?? 0} linked report${res.removedReports === 1 ? '' : 's'}) from the server.`,
+    )
+  }
+
+  const handleConfirmPurgeResolved = async () => {
+    setBusyKey('purge')
+    const res = await purgeResolvedIssues()
+    setBusyKey(null)
+    setConfirmPurge(false)
+    if (!res.ok) {
+      show(res.error || 'Could not remove resolved issues.')
+      return
+    }
+    const remaining = state.issues.find(
+      (i) => i.status !== 'resolved' && i.status !== 'closed',
+    )
+    setSelectedId(remaining?.id ?? '')
+    show(
+      `Removed ${res.removedIssues ?? 0} resolved issue${res.removedIssues === 1 ? '' : 's'} (${res.removedReports ?? 0} report${res.removedReports === 1 ? '' : 's'}) from the server.`,
+    )
   }
 
   if (!auth.checked) {
@@ -313,30 +372,39 @@ function StaffPage() {
               {auth.user?.label || auth.user?.username}
             </strong>
           </span>
-          {canCleanup && resolvedCount > 0 && (
+          {canCleanup && resolvedCount > 0 && !confirmPurge && (
             <button
               type="button"
-              onClick={() => {
-                if (
-                  !window.confirm(
-                    `Remove all ${resolvedCount} resolved/closed issue(s) and their linked reports from the server?`,
-                  )
-                ) {
-                  return
-                }
-                void purgeResolvedIssues().then((res) =>
-                  show(
-                    res.ok
-                      ? `Removed ${res.removedIssues} resolved issue(s) (${res.removedReports} report(s)) from the server.`
-                      : res.error || 'Could not remove resolved issues.',
-                  ),
-                )
-              }}
-              className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-700 transition-colors hover:bg-red-500/20 dark:text-red-300"
+              disabled={busyKey === 'purge'}
+              onClick={() => setConfirmPurge(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-700 transition-colors hover:bg-red-500/20 disabled:opacity-50 dark:text-red-300"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Remove resolved ({resolvedCount})
             </button>
+          )}
+          {canCleanup && resolvedCount > 0 && confirmPurge && (
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-red-500/50 bg-red-500/10 px-2.5 py-1 text-xs">
+              <span className="px-1 font-semibold text-red-700 dark:text-red-300">
+                Delete {resolvedCount} resolved?
+              </span>
+              <button
+                type="button"
+                disabled={busyKey === 'purge'}
+                onClick={() => void handleConfirmPurgeResolved()}
+                className="rounded-full bg-red-600 px-3 py-1 font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {busyKey === 'purge' ? 'Removing…' : 'Confirm'}
+              </button>
+              <button
+                type="button"
+                disabled={busyKey === 'purge'}
+                onClick={() => setConfirmPurge(false)}
+                className="rounded-full border border-line bg-card px-2.5 py-1 font-semibold text-ink-2 hover:text-ink"
+              >
+                Cancel
+              </button>
+            </div>
           )}
           {isAdmin && (
             <button
@@ -665,33 +733,45 @@ function StaffPage() {
                     selectedIssue.status === 'closed') && (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-500/30 bg-red-500/5 px-4 py-3 text-xs">
                       <span className="text-ink-2">
-                        This issue is finished. Remove it from the server so the
-                        queue stays clean.
+                        {confirmDeleteId === selectedIssue.id
+                          ? `Permanently delete ${selectedIssue.id} and its ${selectedIssue.reportIds.length} report(s)?`
+                          : 'This issue is finished. Remove it from the server so the queue stays clean.'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (
-                            !window.confirm(
-                              `Delete ${selectedIssue.id} and its linked reports from the server?`,
-                            )
-                          ) {
-                            return
-                          }
-                          void deleteResolvedIssue(selectedIssue.id).then(
-                            (res) =>
-                              show(
-                                res.ok
-                                  ? `Removed ${selectedIssue.id} from the server.`
-                                  : res.error || 'Could not remove issue.',
-                              ),
-                          )
-                        }}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-red-600 px-3.5 py-1.5 font-semibold text-white hover:bg-red-700"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Remove from server
-                      </button>
+                      {confirmDeleteId === selectedIssue.id ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busyKey === `delete-${selectedIssue.id}`}
+                            onClick={() =>
+                              void handleConfirmDeleteIssue(selectedIssue.id)
+                            }
+                            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-red-600 px-3.5 py-1.5 font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            {busyKey === `delete-${selectedIssue.id}`
+                              ? 'Removing…'
+                              : 'Confirm remove'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyKey === `delete-${selectedIssue.id}`}
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="rounded-full border border-line bg-card px-3 py-1.5 font-semibold text-ink-2 hover:text-ink"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() => setConfirmDeleteId(selectedIssue.id)}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-red-600 px-3.5 py-1.5 font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Remove from server
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -701,13 +781,15 @@ function StaffPage() {
                     Status
                     <select
                       value={selectedIssue.status}
-                      onChange={(e) => {
-                        updateIssue(selectedIssue.id, {
-                          status: e.target.value as IssueStatus,
-                        })
-                        show(`Updated status for ${selectedIssue.id}.`)
-                      }}
-                      className="mt-1 block w-full rounded-lg border border-line bg-card px-2.5 py-2 text-sm text-ink"
+                      disabled={busyKey === `update-${selectedIssue.id}`}
+                      onChange={(e) =>
+                        void handleFieldUpdate(
+                          selectedIssue.id,
+                          { status: e.target.value as IssueStatus },
+                          `Updated status for ${selectedIssue.id}.`,
+                        )
+                      }
+                      className="mt-1 block w-full rounded-lg border border-line bg-card px-2.5 py-2 text-sm text-ink disabled:opacity-60"
                     >
                       {STATUSES.map((s) => (
                         <option key={s} value={s}>
@@ -720,13 +802,15 @@ function StaffPage() {
                     Department
                     <select
                       value={selectedIssue.department}
-                      onChange={(e) => {
-                        updateIssue(selectedIssue.id, {
-                          department: e.target.value,
-                        })
-                        show(`Routed ${selectedIssue.id} to ${e.target.value}.`)
-                      }}
-                      className="mt-1 block w-full rounded-lg border border-line bg-card px-2.5 py-2 text-sm text-ink"
+                      disabled={busyKey === `update-${selectedIssue.id}`}
+                      onChange={(e) =>
+                        void handleFieldUpdate(
+                          selectedIssue.id,
+                          { department: e.target.value },
+                          `Routed ${selectedIssue.id} to ${e.target.value}.`,
+                        )
+                      }
+                      className="mt-1 block w-full rounded-lg border border-line bg-card px-2.5 py-2 text-sm text-ink disabled:opacity-60"
                     >
                       {departments.map((d) => (
                         <option key={d} value={d}>
@@ -739,13 +823,15 @@ function StaffPage() {
                     Category (re-applies SLA rule)
                     <select
                       value={selectedIssue.category}
-                      onChange={(e) => {
-                        updateIssue(selectedIssue.id, {
-                          category: e.target.value as IssueCategory,
-                        })
-                        show(`Updated category and SLA rule for ${selectedIssue.id}.`)
-                      }}
-                      className="mt-1 block w-full rounded-lg border border-line bg-card px-2.5 py-2 text-sm text-ink"
+                      disabled={busyKey === `update-${selectedIssue.id}`}
+                      onChange={(e) =>
+                        void handleFieldUpdate(
+                          selectedIssue.id,
+                          { category: e.target.value as IssueCategory },
+                          `Updated category and SLA rule for ${selectedIssue.id}.`,
+                        )
+                      }
+                      className="mt-1 block w-full rounded-lg border border-line bg-card px-2.5 py-2 text-sm text-ink disabled:opacity-60"
                     >
                       {CATEGORIES.map((c) => (
                         <option key={c} value={c}>
@@ -758,13 +844,15 @@ function StaffPage() {
                     Priority
                     <select
                       value={selectedIssue.priority}
-                      onChange={(e) => {
-                        updateIssue(selectedIssue.id, {
-                          priority: e.target.value as Priority,
-                        })
-                        show(`Updated priority for ${selectedIssue.id}.`)
-                      }}
-                      className="mt-1 block w-full rounded-lg border border-line bg-card px-2.5 py-2 text-sm text-ink"
+                      disabled={busyKey === `update-${selectedIssue.id}`}
+                      onChange={(e) =>
+                        void handleFieldUpdate(
+                          selectedIssue.id,
+                          { priority: e.target.value as Priority },
+                          `Updated priority for ${selectedIssue.id}.`,
+                        )
+                      }
+                      className="mt-1 block w-full rounded-lg border border-line bg-card px-2.5 py-2 text-sm text-ink disabled:opacity-60"
                     >
                       {PRIORITIES.map((p) => (
                         <option key={p} value={p}>
@@ -992,7 +1080,16 @@ function StaffPage() {
                   </ol>
                 </section>
               </div>
-            ) : null}
+            ) : (
+              <div className="rounded-2xl border border-dashed border-line bg-card p-10 text-center">
+                <CheckCircle2 className="mx-auto mb-3 h-8 w-8 text-brand" />
+                <h2 className="font-display text-2xl">No active issues</h2>
+                <p className="mt-1 text-sm text-ink-2">
+                  All issues have been cleared or resolved. New resident reports
+                  will appear here automatically.
+                </p>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1106,16 +1203,22 @@ function StaffPage() {
                         {d.actor} · {formatTimeAgo(d.at)}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedId(d.targetIssueId)
-                        setTab('issues')
-                      }}
-                      className="shrink-0 rounded-full border border-line px-2.5 py-1 text-[10px] font-semibold text-ink-2 hover:text-brand"
-                    >
-                      Inspect
-                    </button>
+                    {state.issues.some((i) => i.id === d.targetIssueId) ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedId(d.targetIssueId)
+                          setTab('issues')
+                        }}
+                        className="shrink-0 rounded-full border border-line px-2.5 py-1 text-[10px] font-semibold text-ink-2 hover:text-brand"
+                      >
+                        Inspect
+                      </button>
+                    ) : (
+                      <span className="shrink-0 font-mono text-[10px] text-ink-3">
+                        Removed
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>

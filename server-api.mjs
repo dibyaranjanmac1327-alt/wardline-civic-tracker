@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -498,12 +499,21 @@ function loadDb() {
 }
 
 function saveDb(state) {
-  cache = state
   const dir = dirname(DB_PATH)
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
-  const tmp = `${DB_PATH}.tmp`
-  writeFileSync(tmp, JSON.stringify(state))
-  renameSync(tmp, DB_PATH)
+  const tmp = `${DB_PATH}.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}.tmp`
+  try {
+    writeFileSync(tmp, JSON.stringify(state))
+    renameSync(tmp, DB_PATH)
+    cache = state
+  } catch (err) {
+    try {
+      if (existsSync(tmp)) unlinkSync(tmp)
+    } catch {
+      /* ignore cleanup error */
+    }
+    throw err
+  }
 }
 
 /* ---------------- Auth cookie helpers ---------------- */
@@ -514,7 +524,13 @@ function parseCookies(header) {
   for (const part of String(header).split(';')) {
     const idx = part.indexOf('=')
     if (idx === -1) continue
-    out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim())
+    const k = part.slice(0, idx).trim()
+    const v = part.slice(idx + 1).trim()
+    try {
+      out[k] = decodeURIComponent(v)
+    } catch {
+      out[k] = v
+    }
   }
   return out
 }
@@ -548,7 +564,7 @@ function getSession(req) {
 
 function isHttpsRequest(req) {
   const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim()
-  return proto === 'https'
+  return proto === 'https' || Boolean(req.socket?.encrypted)
 }
 
 function makeCookieHeader(token, maxAgeSec, secure) {
@@ -1238,19 +1254,21 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, { createdIssueId: newIssueId, state: next, duplicatePairs: findDuplicatePairs(next) }), true
       }
 
-      if (req.method === 'PATCH' && pathname.startsWith('/api/staff/issues/')) {
-        const id = decodeURIComponent(pathname.split('/').pop() || '')
-        const existing = db.issues.find((i) => i.id === id)
-        if (!existing) return sendJson(res, 404, { error: 'Issue not found' }), true
+      if (req.method === 'PATCH' && /^\/api\/staff\/issues\/[^/]+\/?$/.test(pathname)) {
+        const match = pathname.match(/^\/api\/staff\/issues\/([^/]+)\/?$/)
+        const id = decodeURIComponent(match?.[1] || '')
         const body = await readJsonBody(req)
+        const latestDb = loadDb()
+        const existing = latestDb.issues.find((i) => i.id === id)
+        if (!existing) return sendJson(res, 404, { error: 'Issue not found' }), true
         const patch = body.patch || {}
         const nowIso = new Date().toISOString()
         const entries = [...existing.history]
-        let ev = db.seq.event
+        let ev = latestDb.seq.event
         const upd = { ...existing }
 
         if (patch.category && patch.category !== existing.category) {
-          const rule = resolveRule(patch.category, db.rules)
+          const rule = resolveRule(patch.category, latestDb.rules)
           upd.category = patch.category
           upd.department = patch.department || rule.department
           upd.assignee = patch.assignee || rule.defaultCrew
@@ -1280,7 +1298,7 @@ export async function handleApiRequest(req, res) {
           entries.push({ id: `EV-${ev++}`, at: nowIso, actor, kind: 'note', message: String(body.note).trim() })
         }
         upd.history = entries
-        const next = { ...db, issues: db.issues.map((i) => (i.id === id ? upd : i)), seq: { ...db.seq, event: ev } }
+        const next = { ...latestDb, issues: latestDb.issues.map((i) => (i.id === id ? upd : i)), seq: { ...latestDb.seq, event: ev } }
         saveDb(next)
         return sendJson(res, 200, { state: next, duplicatePairs: findDuplicatePairs(next) }), true
       }
@@ -1387,19 +1405,33 @@ export async function handleApiRequest(req, res) {
         if (session.role === 'demo') {
           return sendJson(res, 403, { error: 'Demo accounts cannot remove resolved issues.' }), true
         }
-        const removable = db.issues.filter(
+        const latestDb = loadDb()
+        const removable = latestDb.issues.filter(
           (i) => i.status === 'resolved' || i.status === 'closed',
         )
         const removedIssueIds = new Set(removable.map((i) => i.id))
-        const removedReportIds = new Set(removable.flatMap((i) => i.reportIds))
+        const remainingIssues = latestDb.issues.filter(
+          (i) => !removedIssueIds.has(i.id),
+        )
+        const stillReferencedReports = new Set(
+          remainingIssues.flatMap((i) => i.reportIds),
+        )
+        const removedReportIds = new Set(
+          removable
+            .flatMap((i) => i.reportIds)
+            .filter((rid) => !stillReferencedReports.has(rid)),
+        )
         const next = {
-          ...db,
-          issues: db.issues.filter((i) => !removedIssueIds.has(i.id)),
-          reports: db.reports.filter((r) => !removedReportIds.has(r.id)),
-          dismissed: db.dismissed.filter(
+          ...latestDb,
+          issues: remainingIssues,
+          reports: latestDb.reports.filter((r) => !removedReportIds.has(r.id)),
+          dismissed: latestDb.dismissed.filter(
             (d) =>
               !removedIssueIds.has(d.issueAId) &&
               !removedIssueIds.has(d.issueBId),
+          ),
+          decisions: latestDb.decisions.filter(
+            (dec) => !removedIssueIds.has(dec.targetIssueId),
           ),
         }
         saveDb(next)
@@ -1411,23 +1443,34 @@ export async function handleApiRequest(req, res) {
         }), true
       }
 
-      if (req.method === 'DELETE' && pathname.startsWith('/api/staff/issues/')) {
+      if (req.method === 'DELETE' && /^\/api\/staff\/issues\/[^/]+\/?$/.test(pathname)) {
         if (session.role === 'demo') {
           return sendJson(res, 403, { error: 'Demo accounts cannot delete issues.' }), true
         }
-        const id = decodeURIComponent(pathname.split('/').pop() || '')
-        const target = db.issues.find((i) => i.id === id)
+        const match = pathname.match(/^\/api\/staff\/issues\/([^/]+)\/?$/)
+        const id = decodeURIComponent(match?.[1] || '')
+        const latestDb = loadDb()
+        const target = latestDb.issues.find((i) => i.id === id)
         if (!target) return sendJson(res, 404, { error: 'Issue not found' }), true
         if (target.status !== 'resolved' && target.status !== 'closed') {
           return sendJson(res, 400, { error: 'Only resolved or closed issues can be removed.' }), true
         }
-        const dropReports = new Set(target.reportIds)
+        const remainingIssues = latestDb.issues.filter((i) => i.id !== id)
+        const stillReferencedReports = new Set(
+          remainingIssues.flatMap((i) => i.reportIds),
+        )
+        const dropReports = new Set(
+          target.reportIds.filter((rid) => !stillReferencedReports.has(rid)),
+        )
         const next = {
-          ...db,
-          issues: db.issues.filter((i) => i.id !== id),
-          reports: db.reports.filter((r) => !dropReports.has(r.id)),
-          dismissed: db.dismissed.filter(
+          ...latestDb,
+          issues: remainingIssues,
+          reports: latestDb.reports.filter((r) => !dropReports.has(r.id)),
+          dismissed: latestDb.dismissed.filter(
             (d) => d.issueAId !== id && d.issueBId !== id,
+          ),
+          decisions: latestDb.decisions.filter(
+            (dec) => dec.targetIssueId !== id,
           ),
         }
         saveDb(next)

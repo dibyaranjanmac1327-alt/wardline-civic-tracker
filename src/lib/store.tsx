@@ -645,7 +645,7 @@ interface CivicContextValue {
       category: IssueCategory
     }>,
     note?: string,
-  ) => Promise<void>
+  ) => Promise<{ ok: boolean; error?: string }>
   verifyIssue: (
     issueId: string,
     verified: boolean,
@@ -995,16 +995,32 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
         return data.createdIssueId
       },
       updateIssue: async (issueId, patch, note) => {
-        const res = await fetch(
-          `/api/staff/issues/${encodeURIComponent(issueId)}`,
-          {
-            method: 'PATCH',
-            headers: { 'content-type': 'application/json' },
-            credentials: 'same-origin',
-            body: JSON.stringify({ patch, note }),
-          },
-        )
-        if (res.ok) applyStaffResponse(await res.json())
+        try {
+          const res = await fetch(
+            `/api/staff/issues/${encodeURIComponent(issueId)}`,
+            {
+              method: 'PATCH',
+              headers: { 'content-type': 'application/json' },
+              credentials: 'same-origin',
+              body: JSON.stringify({ patch, note }),
+            },
+          )
+          const data = (await res.json().catch(() => ({}))) as {
+            state?: CivicState
+            duplicatePairs?: DuplicatePair[]
+            error?: string
+          }
+          if (!res.ok || !data.state || !data.duplicatePairs) {
+            return { ok: false, error: data.error || `HTTP ${res.status}` }
+          }
+          applyStaffResponse({
+            state: data.state,
+            duplicatePairs: data.duplicatePairs,
+          })
+          return { ok: true }
+        } catch {
+          return { ok: false, error: 'Network error while updating issue.' }
+        }
       },
       verifyIssue: async (issueId, verified, drivingAdvice) => {
         const res = await fetch(
@@ -1031,54 +1047,70 @@ export function CivicStoreProvider({ children }: { children: ReactNode }) {
         return { ok: true }
       },
       deleteResolvedIssue: async (issueId) => {
-        const res = await fetch(
-          `/api/staff/issues/${encodeURIComponent(issueId)}`,
-          {
-            method: 'DELETE',
-            credentials: 'same-origin',
-          },
-        )
-        const data = (await res.json().catch(() => ({}))) as {
-          removedReports?: number
-          state?: CivicState
-          duplicatePairs?: DuplicatePair[]
-          error?: string
+        try {
+          const res = await fetch(
+            `/api/staff/issues/${encodeURIComponent(issueId)}`,
+            {
+              method: 'DELETE',
+              credentials: 'same-origin',
+            },
+          )
+          const data = (await res.json().catch(() => ({}))) as {
+            removedReports?: number
+            state?: CivicState
+            duplicatePairs?: DuplicatePair[]
+            error?: string
+          }
+          if (!res.ok || !data.state || !data.duplicatePairs) {
+            return {
+              ok: false,
+              error: data.error || `Could not remove issue (HTTP ${res.status})`,
+            }
+          }
+          applyStaffResponse({
+            state: data.state,
+            duplicatePairs: data.duplicatePairs,
+          })
+          return { ok: true, removedReports: data.removedReports }
+        } catch {
+          return { ok: false, error: 'Network error while removing issue.' }
         }
-        if (!res.ok || !data.state || !data.duplicatePairs) {
-          return { ok: false, error: data.error || 'Could not remove issue' }
-        }
-        applyStaffResponse({
-          state: data.state,
-          duplicatePairs: data.duplicatePairs,
-        })
-        return { ok: true, removedReports: data.removedReports }
       },
       purgeResolvedIssues: async () => {
-        const res = await fetch('/api/staff/issues/purge-resolved', {
-          method: 'POST',
-          credentials: 'same-origin',
-        })
-        const data = (await res.json().catch(() => ({}))) as {
-          removedIssues?: number
-          removedReports?: number
-          state?: CivicState
-          duplicatePairs?: DuplicatePair[]
-          error?: string
-        }
-        if (!res.ok || !data.state || !data.duplicatePairs) {
+        try {
+          const res = await fetch('/api/staff/issues/purge-resolved', {
+            method: 'POST',
+            credentials: 'same-origin',
+          })
+          const data = (await res.json().catch(() => ({}))) as {
+            removedIssues?: number
+            removedReports?: number
+            state?: CivicState
+            duplicatePairs?: DuplicatePair[]
+            error?: string
+          }
+          if (!res.ok || !data.state || !data.duplicatePairs) {
+            return {
+              ok: false,
+              error:
+                data.error ||
+                `Could not remove resolved issues (HTTP ${res.status})`,
+            }
+          }
+          applyStaffResponse({
+            state: data.state,
+            duplicatePairs: data.duplicatePairs,
+          })
+          return {
+            ok: true,
+            removedIssues: data.removedIssues,
+            removedReports: data.removedReports,
+          }
+        } catch {
           return {
             ok: false,
-            error: data.error || 'Could not remove resolved issues',
+            error: 'Network error while removing resolved issues.',
           }
-        }
-        applyStaffResponse({
-          state: data.state,
-          duplicatePairs: data.duplicatePairs,
-        })
-        return {
-          ok: true,
-          removedIssues: data.removedIssues,
-          removedReports: data.removedReports,
         }
       },
       dismissPair: async (aId, bId, reason) => {
